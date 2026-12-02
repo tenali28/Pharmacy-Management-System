@@ -1,60 +1,72 @@
-﻿# Pharmacy Management System
+# Pharmacy Management System
 
-A web-based Pharmacy Management System developed using Python, Flask, MySQL, HTML, and CSS. The application helps manage medicines, suppliers, inventory, sales, and reports through an administrator interface.
+A full-stack Pharmacy Management System designed to simplify pharmacy operations, manage medicine inventory, track purchases and sales, and maintain supplier and stock information.
+
+## Live Demo
+
+**Live Application:** https://pharmacy-management-system-kvbe.onrender.com
+
+**GitHub Repository:** https://github.com/tenali28/Pharmacy-Management-System
+
+## Project Overview
+
+The Pharmacy Management System provides an integrated platform for managing day-to-day pharmacy activities. It helps administrators maintain medicine records, monitor available stock, manage suppliers, record purchases and sales, and track inventory efficiently.
 
 ## Features
 
-- **Admin Authentication:** Login and logout with session-based access control.
-- **Dashboard:** View medicine and supplier counts, sales, and revenue.
-- **Medicine Management:** Add, edit, delete, and search medicines.
-- **Supplier Management:** View, add, and delete supplier records.
-- **Inventory Management:** Monitor available stock, batch details, and expiry information.
-- **Sales Management:** Record sales and view sales information.
-- **Reports:** Access sales and business-related reports.
-- **Database Integrity:** MySQL constraints, a database view, a stored procedure, and triggers for stock validation and automatic stock reduction.
+- **Admin Login:** Secure administrator authentication.
+- **Dashboard:** Overview of pharmacy operations and important records.
+- **Category Management:** Organize medicines into different categories.
+- **Medicine Management:** Add, view, update, and delete medicine details.
+- **Supplier Management:** Maintain supplier information.
+- **Purchase Management:** Record medicine purchases and supplier transactions.
+- **Sales Management:** Record customer sales and calculate transaction amounts.
+- **Inventory Management:** Track available medicine quantities.
+- **Expiry Validation:** Prevent the sale of expired medicines.
+- **Automatic Stock Updates:** Update inventory quantities after successful sales.
+- **Database Integration:** Maintain pharmacy information using a relational database.
 
 ## Technology Stack
 
-- **Backend:** Python, Flask
-- **Database:** MySQL
-- **Frontend:** HTML, CSS
-- **Database Connectivity:** MySQL Connector/Python
-- **Development Tools:** Visual Studio Code, MySQL Workbench
+| Component | Technology |
+|---|---|
+| Frontend | HTML, CSS |
+| Backend | Python, Flask |
+| Database | MySQL |
+| Database Connectivity | PyMySQL |
+| Application Server | Gunicorn |
+| Deployment | Render |
+| Database Hosting | Enzonic |
 
-## Project Structure
+## Database Design
 
-```text
-Pharmacy-Management-System/
-├── app.py
-├── db.py
-├── create_admin.py
-├── requirements.txt
-├── README.md
-├── .gitignore
-├── database/
-│   ├── pharmacy_management.sql
-│   └── pharmacy_management_test.sql
-└── templates/
-    ├── index.html
-    ├── login.html
-    ├── medicines.html
-    ├── edit_medicine.html
-    ├── suppliers.html
-    ├── inventory.html
-    ├── sales.html
-    └── reports.html
-```
+The project uses a relational MySQL database with the following tables:
 
-## Prerequisites
+1. Category
+2. Medicine
+3. Supplier
+4. Purchase
+5. PurchaseItem
+6. Sale
+7. SaleItem
+8. AdminUser
 
-Install the following before running the application:
+Additional database objects include:
 
-- Python 3
-- MySQL Server
-- MySQL Workbench (recommended)
-- Git (optional, for cloning the repository)
+- PharmacyInventory View
+- SearchMedicine Stored Procedure
+- ValidateSaleItem Trigger
+- ReduceStockAfterSale Trigger
 
-## Setup and Installation
+## Business Logic
+
+- Medicine quantities are maintained through purchase and sales transactions.
+- Expired medicines cannot be sold.
+- Sales are validated against available stock.
+- Stock quantities are automatically reduced after successful sales.
+- Medicine and supplier information can be maintained through administrative operations.
+
+## Running the Project Locally
 
 ### 1. Clone the repository
 
@@ -63,105 +75,65 @@ git clone https://github.com/tenali28/Pharmacy-Management-System.git
 cd Pharmacy-Management-System
 ```
 
-Alternatively, download the repository and open its folder in VS Code.
+### 2. Create a virtual environment
 
-### 2. Create and activate a virtual environment
-
-On Windows PowerShell:
-
-```powershell
+```bash
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+```
+
+Activate it on Windows:
+
+```bash
+.venv\Scripts\activate
 ```
 
 ### 3. Install dependencies
 
-```powershell
-python -m pip install -r requirements.txt
+```bash
+pip install -r requirements.txt
 ```
 
-### 4. Configure the MySQL database
+### 4. Configure environment variables
 
-Ensure MySQL Server is running.
+Configure the following database settings in your local environment:
 
-The database setup script is located at:
-
-`database/pharmacy_management.sql`
-
-**Warning:** This script drops and recreates the `pharmacy_db` database. Do not run it against a database containing data you want to preserve. Review the script and use it only when intentionally creating a fresh database.
-
-Execute the setup script using MySQL Workbench or the MySQL command-line client.
-
-Configure a MySQL user with the required privileges for the application database. Do not publish database passwords or other credentials.
-
-### 5. Set environment variables
-
-Set the variables in the same PowerShell terminal used to run the application:
-
-```powershell
-$env:DB_HOST = "localhost"
-$env:DB_PORT = "3306"
-$env:DB_NAME = "pharmacy_db"
-$env:DB_USER = "your_mysql_username"
-$env:DB_PASSWORD = Read-Host "Enter your MySQL password"
-$env:FLASK_SECRET_KEY = python -c "import secrets; print(secrets.token_hex(32))"
+```text
+DB_HOST=localhost
+DB_PORT=3306
+DB_NAME=pharmacy_db
+DB_USER=root
+DB_PASSWORD=your_database_password
+FLASK_SECRET_KEY=your_secret_key
 ```
 
-Replace `your_mysql_username` with your configured MySQL username. Enter your password only in the terminal, not in the source code.
+Use your own MySQL database credentials.
 
-These environment variables apply to the current PowerShell session. Set them again when opening a new terminal.
+### 5. Run the application
 
-### 6. Create the administrator account
-
-```powershell
-python create_admin.py
-```
-
-Follow the prompts to create the administrator account.
-
-### 7. Run the application
-
-```powershell
+```bash
 python app.py
 ```
 
-Open the local application in your browser:
+Open the application in your browser at:
 
-http://127.0.0.1:5000/
+```text
+http://127.0.0.1:5000
+```
 
-## Database Design
+## Deployment
 
-The database includes tables for categories, medicines, suppliers, purchases, purchase items, sales, and sale items, along with administrator account data.
+The application is deployed using Render, with a cloud-hosted MySQL database.
 
-Additional database components include:
-
-- `PharmacyInventory` view for inventory information.
-- `SearchMedicine` stored procedure for medicine searches.
-- `ValidateSaleItem` trigger for sale validation.
-- `ReduceStockAfterSale` trigger for updating stock after a sale.
-
-## Database Testing
-
-The file `database/pharmacy_management_test.sql` contains database testing commands and recreates the separate `pharmacy_db_test` database.
-
-**Warning:** Run this script only when you intend to replace that test database. Never run it against your production or live project database.
-
-## Security Notes
-
-- Keep passwords and secret keys out of source code and GitHub.
-- Do not commit `.env` files or virtual environments.
-- Use a dedicated MySQL account with appropriate permissions.
-- Use a fresh, unique Flask secret key for each deployment.
-- This project is configured for local development; production deployment requires additional security and configuration.
+Production configuration and database credentials are maintained through environment variables rather than being hardcoded into the source code.
 
 ## Future Enhancements
 
-- Role-based access for pharmacists and other staff.
-- Low-stock alerts and expiry notifications.
-- Invoice generation and exportable reports.
-- Improved validation and automated testing.
-- Deployment to a secure hosting platform.
+- Role-based access control
+- Improved reporting and analytics
+- Low-stock notifications
+- Enhanced sales reports
+- Additional inventory management features
 
 ## Author
 
-Developed as a database-driven web application project using Python, Flask, and MySQL.
+Developed as a full-stack academic project to demonstrate practical implementation of Python, Flask, MySQL, database management, and web application deployment.

@@ -6,7 +6,6 @@ from mysql.connector import Error
 
 def get_connection():
     """Create a secure connection to the Pharmacy Management System database."""
-
     use_ssl = os.getenv("DB_SSL", "false").lower() in ("true", "1", "yes")
 
     return mysql.connector.connect(
@@ -36,9 +35,8 @@ if __name__ == "__main__":
             for row in cursor.fetchall():
                 print("-", row[0])
 
-    except (Error, KeyError, ValueError) as error:
-        print("Database connection failed.")
-        print("Check your environment variables, credentials and SSL configuration.")
+    except (Error, KeyError, ValueError):
+        print("Database connection failed. Check your environment variables and SSL configuration.")
 
     finally:
         if cursor is not None:

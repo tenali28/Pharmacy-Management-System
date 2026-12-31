@@ -14,6 +14,16 @@ def test_seed_access_control_creates_system_roles_and_permissions(app):
         owner_codes = {item.code for item in roles["owner"].permissions}
         assert "staff.manage" in owner_codes
         assert "roles.manage" in owner_codes
+        assert "inventory.inspect" in owner_codes
+        assert "inventory.inspect" in {
+            item.code for item in roles["pharmacist"].permissions
+        }
+        assert "inventory.inspect" in {
+            item.code for item in roles["inventory"].permissions
+        }
+        assert "inventory.inspect" not in {
+            item.code for item in roles["cashier"].permissions
+        }
         assert Permission.query.count() == len(Permission.query.all())
         assert all(role.is_system for role in roles.values())
 

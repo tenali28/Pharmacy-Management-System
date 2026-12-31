@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  actions: write
 
 jobs:
   test:
@@ -47,54 +46,14 @@ jobs:
           FLASK_SECRET_KEY: ci-only-secret-key
           PHARMACY_TEST_DATABASE_URL: ${{ matrix.database == 'mysql' && 'mysql+pymysql://pharmacy:ci-pharmacy-password@127.0.0.1:3306/pharmacy_test?charset=utf8mb4' || 'sqlite://' }}
         run: python -m pytest -ra
-      - name: Generate and exercise Alembic baseline
+      - name: Exercise committed Alembic migrations
         env:
           FLASK_APP: wsgi.py
           FLASK_SECRET_KEY: ci-only-secret-key
           SQLALCHEMY_DATABASE_URI: ${{ matrix.database == 'mysql' && 'mysql+pymysql://pharmacy:ci-pharmacy-password@127.0.0.1:3306/pharmacy_test?charset=utf8mb4' || 'sqlite:///migration-check.db' }}
         run: |
-          if [ ! -d migrations ]; then
-            flask db init
-          fi
-          flask db migrate -m "initial pharmacy platform schema"
           test -n "$(find migrations/versions -maxdepth 1 -name '*.py' -print -quit)"
-          python - <<'PY'
-          from pathlib import Path
-
-          versions = sorted(Path("migrations/versions").glob("*.py"))
-          if len(versions) != 1:
-              raise SystemExit(f"Expected one baseline migration, found {len(versions)}")
-
-          migration = versions[0]
-          source = migration.read_text(encoding="utf-8")
-          marker = "def downgrade():"
-          if source.count(marker) != 1:
-              raise SystemExit("Could not identify the generated downgrade function")
-
-          upgrade, downgrade = source.split(marker, 1)
-          lines = downgrade.splitlines(keepends=True)
-          filtered = [
-              line for line in lines
-              if not line.lstrip().startswith("op.drop_index(")
-          ]
-          removed = len(lines) - len(filtered)
-          if removed == 0:
-              raise SystemExit("Expected Alembic-generated standalone index drops")
-
-          migration.write_text(
-              upgrade + marker + "".join(filtered),
-              encoding="utf-8",
-          )
-          print(f"Removed {removed} redundant standalone index drops from downgrade.")
-          PY
           flask db upgrade
+          flask db current
           flask db downgrade base
           flask db upgrade
-      - name: Upload generated SQLite migration review artifact
-        if: matrix.database == 'sqlite'
-        uses: actions/upload-artifact@v4
-        with:
-          name: pharmacy-alembic-baseline
-          path: migrations/
-          if-no-files-found: error
-          retention-days: 7

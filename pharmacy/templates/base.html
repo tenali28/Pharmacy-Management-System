@@ -29,6 +29,7 @@
     {% if current_user.is_authenticated %}
       <nav aria-label="Main navigation">
         <a href="{{ url_for('dashboard.index') }}">Dashboard</a>
+        {% if current_user.has_permission("catalog.view") %}<a href="{{ url_for('catalog.medicines') }}">Medicines</a>{% endif %}
         {% if current_user.has_permission("catalog.manage") %}<a href="{{ url_for('procurement.suppliers') }}">Suppliers</a>{% endif %}
         {% if current_user.has_permission("procurement.manage") %}<a href="{{ url_for('procurement.orders') }}">Purchase orders</a>{% endif %}
         {% if current_user.has_permission("staff.manage") %}<a href="{{ url_for('staff.index') }}">Staff</a>{% endif %}

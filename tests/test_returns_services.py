@@ -55,7 +55,14 @@ def test_customer_return_refunds_payment_and_quarantines_unverified_stock(app):
         movement = InventoryMovement.query.filter_by(
             movement_type="customer_return"
         ).one()
+        original_sale_movement = InventoryMovement.query.filter_by(
+            movement_type="sale",
+            reference_type="sale_line",
+        ).one()
         assert movement.quantity_delta == Decimal("1.000")
+        assert movement.reverses_movement_id == original_sale_movement.id
+        assert movement.reverses_movement.id == original_sale_movement.id
+        assert movement in original_sale_movement.reversal_movements
         event = AuditEvent.query.filter_by(action="customer_return.posted").one()
         assert event.entity_id == returned.id
 
@@ -104,9 +111,16 @@ def test_sale_void_restores_stock_and_refunds_remaining_payment(app):
         assert batch.quantity_remaining == Decimal("25.000")
         assert payment.status == "refund_pending"
         assert Refund.query.filter_by(customer_return_id=result.id).one().amount == Decimal("16.50")
-        assert InventoryMovement.query.filter_by(
+        reversal = InventoryMovement.query.filter_by(
             movement_type="reversal", reference_type="sale_void"
-        ).count() == 1
+        ).one()
+        original_sale_movement = InventoryMovement.query.filter_by(
+            movement_type="sale",
+            reference_type="sale_line",
+        ).one()
+        assert reversal.reverses_movement_id == original_sale_movement.id
+        assert reversal.reverses_movement.id == original_sale_movement.id
+        assert reversal in original_sale_movement.reversal_movements
         event = AuditEvent.query.filter_by(action="sale.voided").one()
         assert event.entity_id == sale_id
 

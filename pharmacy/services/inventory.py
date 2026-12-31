@@ -181,3 +181,79 @@ def adjust_batch_quantity(
     ))
     db.session.flush()
     return batch
+
+
+def consume_fefo_stock(
+    *, medicine_id, quantity, sale_line_id, created_by_id, idempotency_key
+):
+    """Consume eligible stock in FEFO order and append one movement per batch.
+
+    Must run inside the caller's sale transaction. InnoDB row locks protect the
+    selected balances against concurrent sales; a shortage raises before any
+    caller commits, so the whole sale transaction must be rolled back.
+    """
+    requested = _quantity(quantity)
+    if requested <= 0:
+        raise InventoryOperationError("Sale quantity must be greater than zero.")
+    if not idempotency_key or len(idempotency_key) > 70:
+        raise InventoryOperationError("A non-empty idempotency key of at most 70 characters is required.")
+
+    existing = db.session.scalars(
+        select(InventoryMovement).where(
+            InventoryMovement.reference_type == "sale_line",
+            InventoryMovement.reference_id == sale_line_id,
+            InventoryMovement.movement_type == "sale",
+        )
+    ).all()
+    if existing:
+        consumed = sum((-movement.quantity_delta for movement in existing), Decimal("0.000"))
+        if consumed != requested or any(
+            not movement.idempotency_key.startswith(f"{idempotency_key}:")
+            for movement in existing
+        ):
+            raise IdempotencyConflict("Sale line already consumed stock with a different request.")
+        return existing
+
+    today = date.today()
+    batches = db.session.execute(
+        select(InventoryBatch)
+        .where(
+            InventoryBatch.medicine_id == medicine_id,
+            InventoryBatch.status == "available",
+            InventoryBatch.quantity_remaining > 0,
+            InventoryBatch.expiry_date >= today,
+        )
+        .order_by(InventoryBatch.expiry_date.asc(), InventoryBatch.received_at.asc(), InventoryBatch.id.asc())
+        .with_for_update()
+    ).scalars().all()
+
+    available = sum((batch.quantity_remaining for batch in batches), Decimal("0.000"))
+    if available < requested:
+        raise InventoryOperationError("Insufficient eligible, unexpired stock for this sale.")
+
+    remaining = requested
+    movements = []
+    for batch in batches:
+        if remaining <= 0:
+            break
+        take = min(batch.quantity_remaining, remaining)
+        batch.quantity_remaining -= take
+        if batch.quantity_remaining == 0:
+            batch.status = "depleted"
+        movement = InventoryMovement(
+            inventory_batch_id=batch.id,
+            movement_type="sale",
+            quantity_delta=-take,
+            quantity_after=batch.quantity_remaining,
+            reference_type="sale_line",
+            reference_id=sale_line_id,
+            idempotency_key=f"{idempotency_key}:{batch.id}",
+            created_by_id=created_by_id,
+            reason="FEFO sale allocation",
+        )
+        db.session.add(movement)
+        movements.append(movement)
+        remaining -= take
+
+    db.session.flush()
+    return movements

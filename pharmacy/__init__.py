@@ -18,7 +18,12 @@ def create_app(config_overrides=None):
         app.config["SQLALCHEMY_DATABASE_URI"] = Config._database_uri()
 
     db.init_app(app)
-    migrate.init_app(app, db, compare_type=True)
+    # Batch mode is useful for SQLite table alterations, but it emits
+    # index-drop operations before table drops. On MySQL, an index may be
+    # required by a foreign key and cannot be dropped independently.
+    # This initial schema migration creates tables directly, so normal
+    # Alembic operations are portable across SQLite and MySQL.
+    migrate.init_app(app, db, compare_type=True, render_as_batch=False)
     csrf.init_app(app)
     login_manager.init_app(app)
     login_manager.login_view = "auth.login"

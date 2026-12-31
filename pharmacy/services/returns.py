@@ -236,6 +236,11 @@ def process_customer_return(
             and batch.expiry_date >= date.today()
             and batch.status not in {"recalled", "quarantined", "expired"}
         )
+        original_sale_movement = _get_reversible_sale_movement(
+            batch_id=batch.id,
+            sale_line_id=allocation.sale_line_id,
+            quantity=quantity,
+        )
         restored_balance = batch.quantity_remaining + quantity
         if restored_balance > batch.quantity_received:
             raise ReturnOperationError(
@@ -257,11 +262,6 @@ def process_customer_return(
         )
         db.session.add(return_line)
         db.session.flush()
-        original_sale_movement = _get_reversible_sale_movement(
-            batch_id=batch.id,
-            sale_line_id=allocation.sale_line_id,
-            quantity=quantity,
-        )
 
         db.session.add(InventoryMovement(
             inventory_batch_id=batch.id,

@@ -55,6 +55,8 @@ def receipt_line(line, quantity, batch="BATCH-RECEIVE-1"):
 def test_partial_receipts_create_batches_and_complete_order(app):
     with app.app_context():
         user, order, line, medicine = seed_order()
+        assert InventoryBatch.query.count() == 0
+        assert InventoryMovement.query.count() == 0
         first = post_goods_receipt(
             purchase_order_id=order.id, receipt_number="GR-RECEIVE-001",
             supplier_invoice_number="INV-001", received_by_id=user.id,

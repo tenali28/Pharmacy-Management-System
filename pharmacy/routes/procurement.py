@@ -84,10 +84,7 @@ def _order_with_lines(order_id):
     return db.session.execute(
         select(PurchaseOrder)
         .where(PurchaseOrder.id == order_id)
-        .options(
-            selectinload(PurchaseOrder.supplier),
-            selectinload(PurchaseOrder.lines).selectinload("medicine"),
-        )
+        .options(selectinload(PurchaseOrder.supplier), selectinload(PurchaseOrder.lines))
     ).scalar_one_or_none()
 
 

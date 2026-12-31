@@ -1,7 +1,10 @@
 from datetime import datetime, timedelta, timezone
 
+from flask import Blueprint
+
 from pharmacy.extensions import db
 from pharmacy.models import Permission, Role, User
+from pharmacy.routes.auth import permission_required
 
 
 def make_user(username="staff.one", password="correct-horse-battery"):
@@ -77,6 +80,16 @@ def test_inactive_user_cannot_login(client, app):
 
 
 def test_permission_guard_rejects_user_without_permission(app, client):
+    protected = Blueprint("test_protected", __name__)
+
+    @protected.get("/test-protected")
+    @permission_required("inventory.adjust")
+    def protected_view():
+        return "allowed"
+
+    # Register test routes before the first request, as Flask requires.
+    app.register_blueprint(protected)
+
     with app.app_context():
         user = make_user()
         role = Role(code="cashier", name="Cashier")
@@ -90,17 +103,6 @@ def test_permission_guard_rejects_user_without_permission(app, client):
         "password": "correct-horse-battery",
     })
     assert response.status_code == 302
-
-    from flask import Blueprint
-    from pharmacy.routes.auth import permission_required
-    protected = Blueprint("test_protected", __name__)
-
-    @protected.get("/test-protected")
-    @permission_required("inventory.adjust")
-    def protected_view():
-        return "allowed"
-
-    app.register_blueprint(protected)
     assert client.get("/test-protected").status_code == 403
 
 

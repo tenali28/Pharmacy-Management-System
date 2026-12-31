@@ -150,7 +150,7 @@ class Payment(db.Model):
             name="ck_payments_method",
         ),
         db.CheckConstraint(
-            "status IN ('captured', 'voided', 'partially_refunded', 'refunded')",
+            "status IN ('captured', 'voided', 'refund_pending', 'partially_refunded', 'refunded')",
             name="ck_payments_status",
         ),
         db.CheckConstraint("amount > 0", name="ck_payments_amount_positive"),
@@ -229,7 +229,7 @@ class Refund(db.Model):
     __tablename__ = "refunds"
     __table_args__ = (
         db.CheckConstraint("amount > 0", name="ck_refunds_amount_positive"),
-        db.CheckConstraint("status IN ('processed', 'failed', 'reversed')", name="ck_refunds_status"),
+        db.CheckConstraint("status IN ('pending', 'processed', 'failed', 'reversed')", name="ck_refunds_status"),
         db.UniqueConstraint("idempotency_key", name="uq_refunds_idempotency"),
     )
 
@@ -238,7 +238,10 @@ class Refund(db.Model):
     payment_id = db.Column(ID_TYPE, db.ForeignKey("payments.id", ondelete="RESTRICT"), nullable=False, index=True)
     idempotency_key = db.Column(db.String(100), nullable=False)
     amount = db.Column(db.Numeric(14, 2), nullable=False)
-    status = db.Column(db.String(20), nullable=False, default="processed")
+    status = db.Column(db.String(20), nullable=False, default="pending")
+    gateway_reference = db.Column(db.String(120))
+    failure_reason = db.Column(db.String(255))
+    processed_at = db.Column(db.DateTime(timezone=True))
     processed_by_id = db.Column(ID_TYPE, db.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     payment = db.relationship("Payment")
     customer_return = db.relationship("CustomerReturn")

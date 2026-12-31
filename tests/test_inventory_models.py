@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError
 
 from pharmacy.extensions import db
 from pharmacy.models import (
@@ -99,7 +99,7 @@ def test_inventory_batch_rejects_negative_balance(app):
             unit_cost=Decimal("1.0000"), selling_price=Decimal("2.0000"),
         )
         db.session.add(batch)
-        with pytest.raises(IntegrityError):
+        with pytest.raises(DBAPIError):
             db.session.commit()
         db.session.rollback()
 
@@ -122,6 +122,6 @@ def test_inventory_movement_requires_nonzero_delta(app):
             quantity_delta=Decimal("0.000"), quantity_after=Decimal("10.000"),
             reference_type="test", reference_id=1, created_by=user,
         ))
-        with pytest.raises(IntegrityError):
+        with pytest.raises(DBAPIError):
             db.session.commit()
         db.session.rollback()

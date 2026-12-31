@@ -115,6 +115,36 @@ class InventoryBatch(db.Model):
     receipt_line = db.relationship("GoodsReceiptLine")
 
 
+class InventoryInspection(db.Model):
+    """Recorded disposition decision for a quarantined inventory batch."""
+    __tablename__ = "inventory_inspections"
+    __table_args__ = (
+        db.CheckConstraint(
+            "decision IN ('released', 'written_off')",
+            name="ck_inventory_inspections_decision",
+        ),
+        db.UniqueConstraint("idempotency_key", name="uq_inventory_inspections_idempotency_key"),
+    )
+
+    id = db.Column(ID_TYPE, primary_key=True)
+    inventory_batch_id = db.Column(
+        ID_TYPE, db.ForeignKey("inventory_batches.id", ondelete="RESTRICT"),
+        nullable=False, index=True,
+    )
+    decision = db.Column(db.String(20), nullable=False)
+    reason = db.Column(db.String(255), nullable=False)
+    idempotency_key = db.Column(db.String(100), nullable=False)
+    inspected_by_id = db.Column(
+        ID_TYPE, db.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False,
+    )
+    created_at = db.Column(
+        db.DateTime(timezone=True), nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    inventory_batch = db.relationship("InventoryBatch")
+    inspected_by = db.relationship("User")
+
+
 class InventoryMovement(db.Model):
     __tablename__ = "inventory_movements"
     __table_args__ = (

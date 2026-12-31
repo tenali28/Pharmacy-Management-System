@@ -320,3 +320,47 @@ def test_sale_void_rejects_batch_balance_above_received_quantity(app):
             reference_type="sale_void",
             reference_id=sale_id,
         ).count() == 0
+
+def test_customer_return_cannot_reverse_more_than_original_sale_movement(app):
+    import pytest
+
+    with app.app_context():
+        user, batch_id, sale_id, allocation_id = _posted_sale("RETURN-REVERSAL-CAP")
+        original = InventoryMovement.query.filter_by(
+            movement_type="sale",
+            reference_type="sale_line",
+        ).one()
+        batch = db.session.get(InventoryBatch, batch_id)
+
+        # Simulate one unit already restored by a separately recorded,
+        # linked return movement. The remaining sale movement can only
+        # support two additional units of restoration.
+        batch.quantity_remaining += Decimal("1.000")
+        db.session.add(InventoryMovement(
+            inventory_batch_id=batch_id,
+            reverses_movement_id=original.id,
+            movement_type="customer_return",
+            quantity_delta=Decimal("1.000"),
+            quantity_after=batch.quantity_remaining,
+            reference_type="prior_return_test",
+            reference_id=original.id,
+            idempotency_key="prior-return-reversal-cap",
+            reason="Previously restored unit",
+            created_by_id=user.id,
+        ))
+        db.session.commit()
+
+        with pytest.raises(ReturnOperationError, match="remaining reversible quantity"):
+            process_customer_return(
+                sale_id=sale_id,
+                processed_by_id=user.id,
+                return_number="RET-REVERSAL-CAP-001",
+                idempotency_key="return-reversal-cap-idem",
+                items=[{"allocation_id": allocation_id, "quantity": "3"}],
+                reason="Attempt to restore more than original sale movement",
+            )
+        db.session.rollback()
+
+        assert CustomerReturn.query.filter_by(
+            idempotency_key="return-reversal-cap-idem"
+        ).count() == 0

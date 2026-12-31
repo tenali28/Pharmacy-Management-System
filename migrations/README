@@ -1,0 +1,3 @@
+Single-database Alembic migration environment for the Pharmacy Operations Platform.
+
+The initial schema revision is being reviewed before it is committed. Do not run migrations against production until the rebuild release gates are met.

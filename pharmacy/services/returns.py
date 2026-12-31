@@ -96,6 +96,13 @@ def process_customer_return(
         select(CustomerReturn).where(CustomerReturn.idempotency_key == key)
     )
     if existing:
+        if (
+            existing.sale_id != sale_id
+            or existing.return_number != number
+            or existing.reason != reason
+            or existing.status != "posted"
+        ):
+            raise IdempotencyConflict("Return idempotency key was reused for a different request.")
         return existing
 
     sale = db.session.execute(
@@ -228,7 +235,9 @@ def void_sale(*, sale_id, actor_id, reason, idempotency_key):
         select(CustomerReturn).where(CustomerReturn.idempotency_key == key)
     )
     if existing:
-        raise IdempotencyConflict("This idempotency key has already been used by a customer return.")
+        if existing.sale_id == sale_id and existing.reason == f"Sale void: {reason}"[:255]:
+            return existing
+        raise IdempotencyConflict("This idempotency key has already been used by another return.")
 
     sale = db.session.execute(
         select(Sale).where(Sale.id == sale_id).with_for_update()

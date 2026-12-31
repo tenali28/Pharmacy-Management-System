@@ -55,6 +55,7 @@ def _refund_payments(customer_return, payments, amount, actor_id, key):
             processed_by_id=actor_id,
         ))
         remaining -= take
+        payment.status = "refund_pending"
         if remaining == 0:
             break
     if remaining != 0:
@@ -308,7 +309,7 @@ def void_sale(*, sale_id, actor_id, reason, idempotency_key):
         already = db.session.scalar(
             select(db.func.coalesce(db.func.sum(Refund.amount), 0)).where(
                 Refund.payment_id == payment.id,
-                Refund.status == "processed",
+                Refund.status.in_({"pending", "processed"}),
             )
         )
         amount = payment.amount - Decimal(str(already or 0))
@@ -318,7 +319,7 @@ def void_sale(*, sale_id, actor_id, reason, idempotency_key):
                 payment_id=payment.id,
                 idempotency_key=f"{key}:payment:{payment.id}",
                 amount=amount,
-                status="processed",
+                status="pending",
                 processed_by_id=actor_id,
             ))
         if amount > 0:

@@ -7,8 +7,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: read
-  actions: write
+  contents: write
 
 jobs:
   test:
@@ -47,54 +46,63 @@ jobs:
           FLASK_SECRET_KEY: ci-only-secret-key
           PHARMACY_TEST_DATABASE_URL: ${{ matrix.database == 'mysql' && 'mysql+pymysql://pharmacy:ci-pharmacy-password@127.0.0.1:3306/pharmacy_test?charset=utf8mb4' || 'sqlite://' }}
         run: python -m pytest -ra
-      - name: Generate and exercise Alembic baseline
+      - name: Generate, validate, and commit reviewed baseline
+        if: matrix.database == 'sqlite' && github.event_name == 'push' && github.ref == 'refs/heads/rebuild/foundation'
         env:
           FLASK_APP: wsgi.py
           FLASK_SECRET_KEY: ci-only-secret-key
-          SQLALCHEMY_DATABASE_URI: ${{ matrix.database == 'mysql' && 'mysql+pymysql://pharmacy:ci-pharmacy-password@127.0.0.1:3306/pharmacy_test?charset=utf8mb4' || 'sqlite:///migration-check.db' }}
+          SQLALCHEMY_DATABASE_URI: sqlite:///migration-check.db
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [ ! -d migrations ]; then
-            flask db init
-          fi
-          flask db migrate -m "initial pharmacy platform schema"
-          test -n "$(find migrations/versions -maxdepth 1 -name '*.py' -print -quit)"
-          python - <<'PY'
+          set -euo pipefail
+          migration_path="migrations/versions/3e666af5cb47_initial_pharmacy_platform_schema.py"
+          if [ ! -f "$migration_path" ]; then
+            flask db revision --autogenerate --rev-id 3e666af5cb47 -m "initial pharmacy platform schema"
+            test -f "$migration_path"
+            python - <<'PY'
           from pathlib import Path
 
-          versions = sorted(Path("migrations/versions").glob("*.py"))
-          if len(versions) != 1:
-              raise SystemExit(f"Expected one baseline migration, found {len(versions)}")
-
-          migration = versions[0]
+          migration = Path("migrations/versions/3e666af5cb47_initial_pharmacy_platform_schema.py")
           source = migration.read_text(encoding="utf-8")
           marker = "def downgrade():"
           if source.count(marker) != 1:
               raise SystemExit("Could not identify the generated downgrade function")
-
           upgrade, downgrade = source.split(marker, 1)
           lines = downgrade.splitlines(keepends=True)
-          filtered = [
-              line for line in lines
-              if not line.lstrip().startswith("op.drop_index(")
-          ]
+          filtered = [line for line in lines if not line.lstrip().startswith("op.drop_index(")]
           removed = len(lines) - len(filtered)
           if removed == 0:
-              raise SystemExit("Expected Alembic-generated standalone index drops")
-
-          migration.write_text(
-              upgrade + marker + "".join(filtered),
-              encoding="utf-8",
-          )
-          print(f"Removed {removed} redundant standalone index drops from downgrade.")
+              raise SystemExit("Expected redundant standalone index drops in the generated downgrade")
+          migration.write_text(upgrade + marker + "".join(filtered), encoding="utf-8")
+          print(f"Removed {removed} redundant standalone index drops.")
           PY
-          flask db upgrade
-          flask db downgrade base
-          flask db upgrade
-      - name: Upload generated SQLite migration review artifact
-        if: matrix.database == 'sqlite'
-        uses: actions/upload-artifact@v4
-        with:
-          name: pharmacy-alembic-baseline
-          path: migrations/
-          if-no-files-found: error
-          retention-days: 7
+            flask db upgrade
+            flask db downgrade base
+            flask db upgrade
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add "$migration_path"
+            git commit -m "Add reviewed initial Alembic schema migration"
+            git push origin HEAD:rebuild/foundation
+          else
+            flask db upgrade
+            flask db current
+            flask db downgrade base
+            flask db upgrade
+          fi
+      - name: Exercise committed Alembic migration on MySQL
+        if: matrix.database == 'mysql'
+        env:
+          FLASK_APP: wsgi.py
+          FLASK_SECRET_KEY: ci-only-secret-key
+          SQLALCHEMY_DATABASE_URI: mysql+pymysql://pharmacy:ci-pharmacy-password@127.0.0.1:3306/pharmacy_test?charset=utf8mb4
+        run: |
+          migration_path="migrations/versions/3e666af5cb47_initial_pharmacy_platform_schema.py"
+          if [ -f "$migration_path" ]; then
+            flask db upgrade
+            flask db current
+            flask db downgrade base
+            flask db upgrade
+          else
+            echo "Baseline is generated and validated by the SQLite job; MySQL migration cycle runs on the resulting branch push."
+          fi

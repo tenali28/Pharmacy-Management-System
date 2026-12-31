@@ -1,17 +1,18 @@
-"""Supplier and purchase-order screens."""
+"""Supplier, purchase-order and goods-receiving screens."""
 
 from datetime import date, datetime, time, timezone
 
 from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
 from ..extensions import db
-from ..models import Medicine, PurchaseOrder, Supplier
+from ..models import GoodsReceipt, GoodsReceiptLine, Medicine, PurchaseOrder, Supplier
 from ..services.audit import record_audit_event
 from ..services.catalog import CatalogOperationError, create_supplier, deactivate_catalog_record
 from ..services.procurement import ProcurementOperationError, create_purchase_order, submit_purchase_order
+from ..services.receiving import GoodsReceivingError, post_goods_receipt
 from .auth import permission_required
 
 
@@ -79,6 +80,32 @@ def deactivate_supplier(supplier_id):
     return redirect(url_for("procurement.suppliers"))
 
 
+def _order_with_lines(order_id):
+    return db.session.execute(
+        select(PurchaseOrder)
+        .where(PurchaseOrder.id == order_id)
+        .options(
+            selectinload(PurchaseOrder.supplier),
+            selectinload(PurchaseOrder.lines).selectinload("medicine"),
+        )
+    ).scalar_one_or_none()
+
+
+def _received_quantities(order):
+    if not order.lines:
+        return {}
+    rows = db.session.execute(
+        select(
+            GoodsReceiptLine.purchase_order_line_id,
+            func.coalesce(func.sum(GoodsReceiptLine.quantity_received), 0),
+        )
+        .join(GoodsReceipt, GoodsReceipt.id == GoodsReceiptLine.goods_receipt_id)
+        .where(GoodsReceipt.purchase_order_id == order.id)
+        .group_by(GoodsReceiptLine.purchase_order_line_id)
+    ).all()
+    return {line_id: quantity for line_id, quantity in rows}
+
+
 @bp.get("/orders")
 @login_required
 @permission_required("procurement.manage")
@@ -88,7 +115,8 @@ def orders():
         .options(selectinload(PurchaseOrder.supplier), selectinload(PurchaseOrder.lines))
         .order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())
     ).all()
-    return render_template("procurement/orders.html", orders=rows)
+    received = {order.id: _received_quantities(order) for order in rows}
+    return render_template("procurement/orders.html", orders=rows, received_quantities=received)
 
 
 @bp.route("/orders/new", methods=["GET", "POST"])
@@ -116,7 +144,7 @@ def new_order():
             ]
             expected_raw = request.form.get("expected_at", "").strip()
             expected_at = datetime.combine(date.fromisoformat(expected_raw), time.min, tzinfo=timezone.utc) if expected_raw else None
-            order = create_purchase_order(
+            create_purchase_order(
                 order_number=request.form.get("order_number", ""),
                 supplier_id=int(request.form.get("supplier_id", "")),
                 lines=lines,
@@ -154,3 +182,66 @@ def submit_order(order_id):
         current_app.logger.exception("Could not submit purchase order")
         flash("The purchase order could not be submitted.", "error")
     return redirect(url_for("procurement.orders"))
+
+
+@bp.route("/orders/<int:order_id>/receive", methods=["GET", "POST"])
+@login_required
+@permission_required("procurement.manage")
+def receive_order(order_id):
+    order = _order_with_lines(order_id)
+    if order is None:
+        flash("Purchase order was not found.", "error")
+        return redirect(url_for("procurement.orders"))
+    if order.status not in {"submitted", "partially_received"}:
+        flash("Only submitted or partially received orders can be received.", "error")
+        return redirect(url_for("procurement.orders"))
+
+    received = _received_quantities(order)
+    remaining = {
+        line.id: line.quantity_ordered - received.get(line.id, 0)
+        for line in order.lines
+    }
+
+    if request.method == "POST":
+        try:
+            receipt_lines = []
+            for line in order.lines:
+                quantity_raw = request.form.get(f"quantity_{line.id}", "").strip()
+                if not quantity_raw:
+                    continue
+                manufacture_raw = request.form.get(f"manufacture_{line.id}", "").strip()
+                expiry_raw = request.form.get(f"expiry_{line.id}", "").strip()
+                receipt_lines.append({
+                    "purchase_order_line_id": line.id,
+                    "batch_number": request.form.get(f"batch_{line.id}", ""),
+                    "manufacture_date": date.fromisoformat(manufacture_raw) if manufacture_raw else None,
+                    "expiry_date": date.fromisoformat(expiry_raw) if expiry_raw else None,
+                    "quantity_received": quantity_raw,
+                    "unit_cost": request.form.get(f"cost_{line.id}", ""),
+                    "selling_price": request.form.get(f"price_{line.id}", ""),
+                })
+            post_goods_receipt(
+                purchase_order_id=order.id,
+                receipt_number=request.form.get("receipt_number", ""),
+                supplier_invoice_number=request.form.get("supplier_invoice_number"),
+                received_by_id=current_user.id,
+                lines=receipt_lines,
+                notes=request.form.get("notes"),
+            )
+            db.session.commit()
+            flash("Goods receipt posted. Inventory batches and stock movements were created.", "success")
+            return redirect(url_for("procurement.orders"))
+        except (GoodsReceivingError, ValueError, TypeError) as exc:
+            db.session.rollback()
+            flash(str(exc) or "Enter valid goods receipt details.", "error")
+        except Exception:
+            db.session.rollback()
+            current_app.logger.exception("Could not post goods receipt")
+            flash("The goods receipt could not be posted. No stock was added.", "error")
+
+    return render_template(
+        "procurement/receive_order.html",
+        order=order,
+        received_quantities=received,
+        remaining_quantities=remaining,
+    )

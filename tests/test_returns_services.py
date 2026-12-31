@@ -163,3 +163,75 @@ def test_refund_only_updates_payment_after_confirmed_processing(app):
         assert refund.gateway_reference == "GATEWAY-REF-001"
         assert payment.status == "partially_refunded"
         assert AuditEvent.query.filter_by(action="refund.processed").count() == 1
+
+
+
+def test_return_refund_prorates_sale_discount_and_tax_across_partial_returns(app):
+    with app.app_context():
+        user, receipt_line = seed_receipt_line()
+        batch = receive_goods_receipt_line(
+            receipt_line_id=receipt_line.id,
+            created_by_id=user.id,
+            selling_price=Decimal("5.5000"),
+            idempotency_key="discount-return-receipt",
+        )
+        sale = create_sale(
+            sale_number="DISCOUNT-RETURN-SALE",
+            cashier_id=user.id,
+            idempotency_key="discount-return-sale-idem",
+            items=[{"medicine_id": batch.medicine_id, "quantity": "2"}],
+            payments=[{"payment_method": "cash", "amount": "10.00"}],
+            discount_amount="2.00",
+            tax_amount="1.00",
+        )
+        db.session.commit()
+        allocation_id = sale.lines[0].allocations[0].id
+
+        first = process_customer_return(
+            sale_id=sale.id,
+            processed_by_id=user.id,
+            return_number="DISCOUNT-RET-001",
+            idempotency_key="discount-return-001",
+            items=[{"allocation_id": allocation_id, "quantity": "1"}],
+            reason="First unit returned",
+        )
+        db.session.commit()
+        assert first.refund_total == Decimal("5.00")
+
+        second = process_customer_return(
+            sale_id=sale.id,
+            processed_by_id=user.id,
+            return_number="DISCOUNT-RET-002",
+            idempotency_key="discount-return-002",
+            items=[{"allocation_id": allocation_id, "quantity": "1"}],
+            reason="Second unit returned",
+        )
+        db.session.commit()
+        assert second.refund_total == Decimal("5.00")
+        assert sum((item.refund_total for item in CustomerReturn.query.all()), Decimal("0")) == Decimal("10.00")
+
+
+def test_return_idempotency_key_rejects_changed_line_payload(app):
+    with app.app_context():
+        import pytest
+
+        user, _, sale_id, allocation_id = _posted_sale("RETURNIDEM")
+        request = dict(
+            sale_id=sale_id,
+            processed_by_id=user.id,
+            return_number="RET-RETURNIDEM-001",
+            idempotency_key="return-payload-idem",
+            items=[{"allocation_id": allocation_id, "quantity": "1"}],
+            reason="Same original request",
+            restock_resalable=False,
+        )
+        original = process_customer_return(**request)
+        db.session.commit()
+        replay = process_customer_return(**request)
+        assert replay.id == original.id
+
+        changed = dict(request)
+        changed["items"] = [{"allocation_id": allocation_id, "quantity": "2"}]
+        with pytest.raises(Exception, match="different request"):
+            process_customer_return(**changed)
+        db.session.rollback()

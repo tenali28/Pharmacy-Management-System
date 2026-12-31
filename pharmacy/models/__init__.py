@@ -19,6 +19,6 @@ from .inventory import (
 
 __all__ = [
     "AuditEvent", "Category", "CustomerReturn", "CustomerReturnLine", "GoodsReceipt", "GoodsReceiptLine", "InventoryBatch",
-    "InventoryMovement", "Medicine", "Payment", "Permission", "PurchaseOrder",
+    "InventoryInspection", "InventoryMovement", "Medicine", "Payment", "Permission", "PurchaseOrder",
     "PurchaseOrderLine", "Refund", "Role", "Sale", "SaleLine", "SaleLineAllocation", "Supplier", "UnitOfMeasure", "User",
 ]

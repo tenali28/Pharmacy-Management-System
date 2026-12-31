@@ -71,7 +71,11 @@ def receive_goods_receipt_line(
         line.quantity_received,
     )
     if existing is not None:
-        return db.session.get(InventoryBatch, existing.inventory_batch_id)
+        existing_batch = db.session.get(InventoryBatch, existing.inventory_batch_id)
+        requested_price = Decimal(str(selling_price))
+        if existing_batch.selling_price != requested_price:
+            raise IdempotencyConflict("Idempotency key was reused with a different selling price.")
+        return existing_batch
 
     prior_batch = db.session.scalar(
         select(InventoryBatch).where(InventoryBatch.goods_receipt_line_id == line.id)
@@ -133,6 +137,8 @@ def adjust_batch_quantity(
         idempotency_key, movement_type, "inventory_adjustment", batch_id, delta
     )
     if existing is not None:
+        if existing.reason != reason.strip():
+            raise IdempotencyConflict("Idempotency key was reused with a different adjustment reason.")
         return db.session.get(InventoryBatch, batch_id)
 
     batch = db.session.execute(
@@ -157,8 +163,10 @@ def adjust_batch_quantity(
     batch.quantity_remaining = new_balance
     if new_balance == 0:
         batch.status = "depleted"
-    elif batch.status == "depleted":
+    elif batch.status == "depleted" and batch.expiry_date >= date.today():
         batch.status = "available"
+    elif batch.expiry_date < date.today():
+        batch.status = "expired"
 
     db.session.add(InventoryMovement(
         inventory_batch_id=batch.id,

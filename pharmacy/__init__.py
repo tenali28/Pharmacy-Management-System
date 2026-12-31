@@ -8,9 +8,14 @@ from .extensions import csrf, db, login_manager, migrate
 
 def create_app(config_overrides=None):
     app = Flask(__name__)
-    app.config.from_mapping(Config.from_environment())
+    app.config.from_object(Config)
     if config_overrides:
         app.config.update(config_overrides)
+
+    if not app.config.get("SECRET_KEY"):
+        raise RuntimeError("Set FLASK_SECRET_KEY before starting the application.")
+    if not app.config.get("SQLALCHEMY_DATABASE_URI"):
+        app.config["SQLALCHEMY_DATABASE_URI"] = Config._database_uri()
 
     db.init_app(app)
     migrate.init_app(app, db, compare_type=True)

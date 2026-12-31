@@ -2,14 +2,32 @@
 {% block title %}Purchase orders · Pharmacy Operations{% endblock %}
 {% block content %}
 <section class="page-heading">
-  <div><p class="eyebrow">PROCUREMENT</p><h1>Purchase orders</h1><p class="muted">Track supplier orders from draft through receipt.</p></div>
+  <div><p class="eyebrow">PROCUREMENT</p><h1>Purchase orders</h1><p class="muted">Track supplier orders from draft through partial and completed receipt.</p></div>
   <div class="heading-actions"><a class="button button-secondary" href="{{ url_for('procurement.suppliers') }}">Suppliers</a><a class="button button-primary" href="{{ url_for('procurement.new_order') }}">New purchase order</a></div>
 </section>
 <section class="panel">
   {% if orders %}
   <div class="table-wrap"><table><thead><tr><th>Order</th><th>Supplier</th><th>Created</th><th>Expected</th><th>Lines</th><th>Status</th><th>Action</th></tr></thead><tbody>
   {% for order in orders %}
-  <tr><td><strong>{{ order.order_number }}</strong><small>{{ order.notes or "" }}</small></td><td>{{ order.supplier.name }}</td><td>{{ order.created_at.strftime("%d %b %Y") }}</td><td>{{ order.expected_at.strftime("%d %b %Y") if order.expected_at else "—" }}</td><td>{{ order.lines|length }}</td><td><span class="status status-{{ order.status }}">{{ order.status.replace("_", " ")|title }}</span></td><td>{% if order.status == "draft" %}<form method="post" action="{{ url_for('procurement.submit_order', order_id=order.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="text-button" type="submit">Submit order</button></form>{% else %}<span class="muted">—</span>{% endif %}</td></tr>
+  <tr>
+    <td><strong>{{ order.order_number }}</strong><small>{{ order.notes or "" }}</small></td>
+    <td>{{ order.supplier.name }}</td>
+    <td>{{ order.created_at.strftime("%d %b %Y") }}</td>
+    <td>{{ order.expected_at.strftime("%d %b %Y") if order.expected_at else "—" }}</td>
+    <td>
+      {% for line in order.lines %}
+        <small>{{ line.medicine.name }}: {{ received_quantities[order.id].get(line.id, 0) }} / {{ line.quantity_ordered }}</small>
+      {% endfor %}
+    </td>
+    <td><span class="status status-{{ order.status }}">{{ order.status.replace("_", " ")|title }}</span></td>
+    <td>
+      {% if order.status == "draft" %}
+        <form method="post" action="{{ url_for('procurement.submit_order', order_id=order.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="text-button" type="submit">Submit order</button></form>
+      {% elif order.status in ["submitted", "partially_received"] %}
+        <a class="text-button" href="{{ url_for('procurement.receive_order', order_id=order.id) }}">Receive goods</a>
+      {% else %}<span class="muted">Complete</span>{% endif %}
+    </td>
+  </tr>
   {% endfor %}
   </tbody></table></div>
   {% else %}<div class="empty-state"><h2>No purchase orders yet</h2><p>Create an order to begin tracking procurement.</p><a class="button button-primary" href="{{ url_for('procurement.new_order') }}">Create purchase order</a></div>{% endif %}

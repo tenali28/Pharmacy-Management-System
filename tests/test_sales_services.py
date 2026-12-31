@@ -115,6 +115,7 @@ def test_sale_rejects_payment_mismatch_without_committing_stock(app):
             receipt_line_id=line.id, created_by_id=user.id,
             selling_price=Decimal("5.5000"), idempotency_key="sale-payment-receipt",
         )
+        batch_id = batch.id
         db.session.commit()
         with pytest.raises(SaleOperationError, match="exactly equal"):
             create_sale(
@@ -125,7 +126,7 @@ def test_sale_rejects_payment_mismatch_without_committing_stock(app):
                 payments=[{"payment_method": "cash", "amount": "10.00"}],
             )
         db.session.rollback()
-        assert db.session.get(type(batch), batch_id).quantity_remaining == Decimal("25.000")
+        assert db.session.get(InventoryBatch, batch_id).quantity_remaining == Decimal("25.000")
         assert Sale.query.count() == 0
         assert InventoryMovement.query.filter_by(
             movement_type="sale", reference_type="sale_line"

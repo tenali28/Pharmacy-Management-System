@@ -32,6 +32,7 @@ class Sale(db.Model):
 
     id = db.Column(ID_TYPE, primary_key=True)
     sale_number = db.Column(db.String(40), nullable=False, unique=True)
+    idempotency_key = db.Column(db.String(100), nullable=False, unique=True)
     status = db.Column(db.String(20), nullable=False, default="draft", index=True)
     cashier_id = db.Column(
         ID_TYPE, db.ForeignKey("users.id", ondelete="RESTRICT"),

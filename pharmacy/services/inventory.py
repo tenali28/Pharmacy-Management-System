@@ -11,7 +11,8 @@ from decimal import Decimal, InvalidOperation
 from sqlalchemy import select
 
 from ..extensions import db
-from ..models import GoodsReceiptLine, InventoryBatch, InventoryMovement
+from ..models import GoodsReceiptLine, InventoryBatch, InventoryInspection, InventoryMovement
+from .audit import record_audit_event
 
 
 class InventoryOperationError(ValueError):
@@ -260,3 +261,90 @@ def consume_fefo_stock(
 
     db.session.flush()
     return movements
+
+
+def inspect_quarantined_batch(
+    *, batch_id, inspected_by_id, decision, reason, idempotency_key
+):
+    """Record a quarantine decision and release or write off the batch.
+
+    Decisions are limited to release or write_off. The caller owns the
+    transaction and must commit or roll back.
+    """
+    decision = str(decision or "").strip().lower()
+    reason = str(reason or "").strip()
+    key = str(idempotency_key or "").strip()
+    if decision not in {"release", "write_off"}:
+        raise InventoryOperationError("Inspection decision must be release or write_off.")
+    if not reason or len(reason) > 255:
+        raise InventoryOperationError("A reason of 1–255 characters is required.")
+    if not key or len(key) > 80:
+        raise InventoryOperationError("An idempotency key of 1–80 characters is required.")
+
+    existing = db.session.scalar(
+        select(InventoryInspection).where(InventoryInspection.idempotency_key == key)
+    )
+    if existing is not None:
+        expected_decision = "released" if decision == "release" else "written_off"
+        if (
+            existing.inventory_batch_id != batch_id
+            or existing.inspected_by_id != inspected_by_id
+            or existing.decision != expected_decision
+            or existing.reason != reason
+        ):
+            raise IdempotencyConflict(
+                "Inspection idempotency key was reused for a different request."
+            )
+        return existing
+
+    batch = db.session.execute(
+        select(InventoryBatch)
+        .where(InventoryBatch.id == batch_id)
+        .with_for_update()
+    ).scalar_one_or_none()
+    if batch is None:
+        raise InventoryOperationError("Inventory batch does not exist.")
+    if batch.status != "quarantined":
+        raise InventoryOperationError("Only quarantined batches can be inspected.")
+    if batch.quantity_remaining <= 0:
+        raise InventoryOperationError("A batch with no remaining stock cannot be inspected.")
+    if decision == "release" and batch.expiry_date < date.today():
+        raise InventoryOperationError("Expired stock cannot be released from quarantine.")
+
+    inspection = InventoryInspection(
+        inventory_batch_id=batch.id,
+        decision="released" if decision == "release" else "written_off",
+        reason=reason,
+        idempotency_key=key,
+        inspected_by_id=inspected_by_id,
+    )
+    db.session.add(inspection)
+    db.session.flush()
+
+    if decision == "release":
+        batch.status = "available"
+    else:
+        quantity_to_write_off = batch.quantity_remaining
+        adjust_batch_quantity(
+            batch_id=batch.id,
+            quantity_delta=-quantity_to_write_off,
+            created_by_id=inspected_by_id,
+            reason=f"Quarantine inspection write-off: {reason}"[:255],
+            idempotency_key=f"{key}:writeoff",
+            movement_type="write_off",
+        )
+
+    record_audit_event(
+        actor_id=inspected_by_id,
+        action=f"inventory.quarantine.{inspection.decision}",
+        entity_type="inventory_batch",
+        entity_id=batch.id,
+        reason=reason,
+        details={
+            "inspection_id": inspection.id,
+            "decision": inspection.decision,
+            "quantity_remaining": str(batch.quantity_remaining),
+        },
+    )
+    db.session.flush()
+    return inspection

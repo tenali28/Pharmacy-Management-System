@@ -5,7 +5,7 @@ import pytest
 
 from pharmacy.extensions import db
 from pharmacy.models import (
-    GoodsReceiptLine, InventoryMovement, Medicine, PurchaseOrderLine,
+    GoodsReceiptLine, InventoryBatch, InventoryMovement, Medicine, PurchaseOrderLine,
     Sale, SaleLine, SaleLineAllocation, Payment,
 )
 from pharmacy.services.inventory import receive_goods_receipt_line

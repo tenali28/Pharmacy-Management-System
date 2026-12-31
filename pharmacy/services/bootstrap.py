@@ -39,7 +39,7 @@ ROLE_PERMISSIONS = {
     ),
     "inventory": (
         "dashboard.view", "catalog.view", "catalog.manage",
-        "inventory.view", "inventory.adjust", "procurement.manage",
+        "inventory.view", "inventory.adjust", "inventory.inspect", "procurement.manage",
         "reports.view",
     ),
 }

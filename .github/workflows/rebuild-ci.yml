@@ -12,6 +12,27 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        database:
+          - sqlite
+          - mysql
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: pharmacy_test
+          MYSQL_USER: pharmacy
+          MYSQL_PASSWORD: ci-pharmacy-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-root-password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -23,5 +44,5 @@ jobs:
       - name: Run test suite
         env:
           FLASK_SECRET_KEY: ci-only-secret-key
-          SQLALCHEMY_DATABASE_URI: sqlite://
-        run: python -m pytest
+          PHARMACY_TEST_DATABASE_URL: ${{ matrix.database == 'mysql' && 'mysql+pymysql://pharmacy:ci-pharmacy-password@127.0.0.1:3306/pharmacy_test?charset=utf8mb4' || 'sqlite://' }}
+        run: python -m pytest -ra

@@ -91,9 +91,10 @@ def _normalise_payments(payments):
     return result
 
 
-def _same_request(existing, *, cashier_id, items, payments, discount, tax):
+def _same_request(existing, *, sale_number, cashier_id, items, payments, discount, tax):
     if (
-        existing.cashier_id != cashier_id
+        existing.sale_number != sale_number
+        or existing.cashier_id != cashier_id
         or existing.discount_amount != discount
         or existing.tax_amount != tax
         or existing.status != "posted"
@@ -145,11 +146,14 @@ def create_sale(
     idempotency_key = str(idempotency_key).strip() if idempotency_key is not None else ""
     if not sale_number or len(sale_number) > 40:
         raise SaleOperationError("A sale number of 1–40 characters is required.")
-    if not idempotency_key or len(idempotency_key) > 100:
-        raise SaleOperationError("An idempotency key of 1–100 characters is required.")
+    if not idempotency_key or len(idempotency_key) > 50:
+        raise SaleOperationError("An idempotency key of 1–50 characters is required.")
 
     normalised_items = _normalise_items(items)
     normalised_payments = _normalise_payments(payments)
+    references = [payment["payment_reference"] for payment in normalised_payments if payment["payment_reference"]]
+    if len(references) != len(set(references)):
+        raise SaleOperationError("Payment references must be unique within a sale.")
     discount = _money(discount_amount, "Discount")
     tax = _money(tax_amount, "Tax")
 
@@ -158,7 +162,7 @@ def create_sale(
     )
     if existing is not None:
         if not _same_request(
-            existing, cashier_id=cashier_id, items=normalised_items,
+            existing, sale_number=sale_number, cashier_id=cashier_id, items=normalised_items,
             payments=normalised_payments, discount=discount, tax=tax,
         ):
             raise IdempotencyConflict("This idempotency key belongs to a different sale request.")

@@ -125,7 +125,7 @@ def test_sale_rejects_payment_mismatch_without_committing_stock(app):
                 payments=[{"payment_method": "cash", "amount": "10.00"}],
             )
         db.session.rollback()
-        assert batch.quantity_remaining == Decimal("25.000")
+        assert db.session.get(type(batch), batch_id).quantity_remaining == Decimal("25.000")
         assert Sale.query.count() == 0
         assert InventoryMovement.query.filter_by(
             movement_type="sale", reference_type="sale_line"
@@ -139,6 +139,8 @@ def test_sale_rejects_insufficient_stock_and_requires_caller_rollback(app):
             receipt_line_id=line.id, created_by_id=user.id,
             selling_price=Decimal("5.5000"), idempotency_key="sale-shortage-receipt",
         )
+        batch_id = batch.id
+        db.session.commit()
         with pytest.raises(Exception, match="Insufficient eligible"):
             create_sale(
                 sale_number="POS-SHORT-001",
@@ -148,6 +150,6 @@ def test_sale_rejects_insufficient_stock_and_requires_caller_rollback(app):
                 payments=[{"payment_method": "cash", "amount": "143.00"}],
             )
         db.session.rollback()
-        assert batch.quantity_remaining == Decimal("25.000")
+        assert db.session.get(type(batch), batch_id).quantity_remaining == Decimal("25.000")
         assert Sale.query.count() == 0
         assert SaleLine.query.count() == 0

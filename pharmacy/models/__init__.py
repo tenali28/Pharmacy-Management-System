@@ -11,6 +11,7 @@ from .inventory import (
     GoodsReceipt,
     GoodsReceiptLine,
     InventoryBatch,
+    InventoryInspection,
     InventoryMovement,
     PurchaseOrder,
     PurchaseOrderLine,

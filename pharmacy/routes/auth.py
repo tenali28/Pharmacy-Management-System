@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_user, logout_user
 
-from ..extensions import db
+from ..extensions import db, login_manager
 from ..models import User
 from ..services.audit import record_audit_event
 
@@ -97,7 +97,7 @@ def permission_required(permission_code):
         @wraps(view)
         def wrapped(*args, **kwargs):
             if not current_user.is_authenticated:
-                return current_app.login_manager.unauthorized()
+                return login_manager.unauthorized()
             if not current_user.has_permission(permission_code):
                 abort(403)
             return view(*args, **kwargs)

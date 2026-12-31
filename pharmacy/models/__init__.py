@@ -2,6 +2,7 @@
 
 from .identity import Permission, Role, User
 from .catalog import Category, Medicine, Supplier, UnitOfMeasure
+from .sales import Payment, Sale, SaleLine, SaleLineAllocation
 from .inventory import (
     GoodsReceipt,
     GoodsReceiptLine,
@@ -13,6 +14,6 @@ from .inventory import (
 
 __all__ = [
     "Category", "GoodsReceipt", "GoodsReceiptLine", "InventoryBatch",
-    "InventoryMovement", "Medicine", "Permission", "PurchaseOrder",
-    "PurchaseOrderLine", "Role", "Supplier", "UnitOfMeasure", "User",
+    "InventoryMovement", "Medicine", "Payment", "Permission", "PurchaseOrder",
+    "PurchaseOrderLine", "Role", "Sale", "SaleLine", "SaleLineAllocation", "Supplier", "UnitOfMeasure", "User",
 ]

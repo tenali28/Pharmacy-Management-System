@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Receive goods · Pharmacy Operations{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div><p class="eyebrow">PROCUREMENT / GOODS RECEIVING</p><h1>Receive {{ order.order_number }}</h1><p class="muted">{{ order.supplier.name }} · Record only quantities physically received.</p></div>
+  <a class="button button-secondary" href="{{ url_for('procurement.orders') }}">Back to orders</a>
+</section>
+<section class="panel form-panel">
+  <div class="notice">Posting this receipt creates inventory batches and receipt ledger entries in one transaction. Leave a line blank if no quantity arrived. Partial receipts are supported; over-receiving is blocked.</div>
+  <form method="post" class="stack-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-row">
+      <label>Goods receipt number <input name="receipt_number" maxlength="40" required placeholder="GR-2027-0001"></label>
+      <label>Supplier invoice number <input name="supplier_invoice_number" maxlength="80" placeholder="Optional invoice reference"></label>
+    </div>
+    <div class="table-wrap">
+      <table class="line-entry-table">
+        <thead><tr><th>Medicine / PO quantity</th><th>Previously received</th><th>Outstanding</th><th>Receive now</th><th>Batch number</th><th>Manufactured</th><th>Expires</th><th>Unit cost</th><th>Selling price</th></tr></thead>
+        <tbody>
+        {% for line in order.lines %}
+          {% set outstanding = remaining_quantities[line.id] %}
+          <tr>
+            <td><strong>{{ line.medicine.name }}</strong><small>Ordered: {{ line.quantity_ordered }} {{ line.medicine.unit.code }}</small></td>
+            <td>{{ received_quantities.get(line.id, 0) }}</td>
+            <td>{{ outstanding }}</td>
+            <td><input name="quantity_{{ line.id }}" type="number" min="0.001" max="{{ outstanding }}" step="0.001" placeholder="0.000" {% if outstanding <= 0 %}disabled{% endif %}></td>
+            <td><input name="batch_{{ line.id }}" maxlength="80" placeholder="Batch ID" {% if outstanding <= 0 %}disabled{% endif %}></td>
+            <td><input name="manufacture_{{ line.id }}" type="date" {% if outstanding <= 0 %}disabled{% endif %}></td>
+            <td><input name="expiry_{{ line.id }}" type="date" required {% if outstanding <= 0 %}disabled{% endif %}></td>
+            <td><input name="cost_{{ line.id }}" type="number" min="0" step="0.0001" value="{{ '%.4f'|format(line.unit_cost) }}" {% if outstanding <= 0 %}disabled{% endif %}></td>
+            <td><input name="price_{{ line.id }}" type="number" min="0" step="0.0001" value="{{ '%.4f'|format(line.medicine.selling_price) }}" {% if outstanding <= 0 %}disabled{% endif %}></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <label>Receiving notes <textarea name="notes" rows="2" maxlength="10000" placeholder="Optional discrepancy or delivery notes"></textarea></label>
+    <div class="form-actions"><a class="text-button" href="{{ url_for('procurement.orders') }}">Cancel</a><button class="button button-primary" type="submit">Post goods receipt</button></div>
+  </form>
+</section>
+{% endblock %}

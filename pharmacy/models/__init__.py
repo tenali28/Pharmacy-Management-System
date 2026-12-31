@@ -1,6 +1,7 @@
 """SQLAlchemy model registry."""
 
 from .identity import Permission, Role, User
+from .audit import AuditEvent
 from .catalog import Category, Medicine, Supplier, UnitOfMeasure
 from .sales import (
     CustomerReturn, CustomerReturnLine, Payment, Refund, Sale, SaleLine,
@@ -16,7 +17,7 @@ from .inventory import (
 )
 
 __all__ = [
-    "Category", "CustomerReturn", "CustomerReturnLine", "GoodsReceipt", "GoodsReceiptLine", "InventoryBatch",
+    "AuditEvent", "Category", "CustomerReturn", "CustomerReturnLine", "GoodsReceipt", "GoodsReceiptLine", "InventoryBatch",
     "InventoryMovement", "Medicine", "Payment", "Permission", "PurchaseOrder",
     "PurchaseOrderLine", "Refund", "Role", "Sale", "SaleLine", "SaleLineAllocation", "Supplier", "UnitOfMeasure", "User",
 ]

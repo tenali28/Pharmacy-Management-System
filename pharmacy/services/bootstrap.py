@@ -17,6 +17,7 @@ PERMISSIONS = {
     "catalog.manage": "Create and update medicine catalog records",
     "inventory.view": "View inventory and batches",
     "inventory.adjust": "Adjust inventory quantities",
+    "inventory.inspect": "Inspect quarantined batches and approve release or write-off",
     "procurement.manage": "Create purchase orders and receive goods",
     "sales.create": "Create point-of-sale transactions",
     "sales.view": "View sales and receipts",

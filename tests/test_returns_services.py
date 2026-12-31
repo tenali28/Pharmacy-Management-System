@@ -301,4 +301,8 @@ def test_sale_void_rejects_batch_balance_above_received_quantity(app):
         assert db.session.get(InventoryBatch, batch_id).quantity_remaining == Decimal("25.000")
         assert db.session.get(Sale, sale_id).status == "posted"
         assert CustomerReturn.query.filter_by(idempotency_key="void-cap-idem").count() == 0
-        assert InventoryMovement.query.filter_by(idempotency_key="void-cap-idem:allocation:").count() == 0
+        assert InventoryMovement.query.filter_by(
+            movement_type="reversal",
+            reference_type="sale_void",
+            reference_id=sale_id,
+        ).count() == 0

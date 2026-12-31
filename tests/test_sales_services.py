@@ -115,6 +115,7 @@ def test_sale_rejects_payment_mismatch_without_committing_stock(app):
             receipt_line_id=line.id, created_by_id=user.id,
             selling_price=Decimal("5.5000"), idempotency_key="sale-payment-receipt",
         )
+        db.session.commit()
         with pytest.raises(SaleOperationError, match="exactly equal"):
             create_sale(
                 sale_number="POS-PAYMENT-001",

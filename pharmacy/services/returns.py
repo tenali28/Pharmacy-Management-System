@@ -1,0 +1,313 @@
+"""Traceable customer returns, refunds, and full sale voids.
+
+All functions are transaction-aware and deliberately leave commit/rollback to
+the caller. Refunds are recorded against original captured payments; stock is
+returned to its original batch and is only sellable after explicit acceptance.
+"""
+
+from datetime import date, datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
+
+from sqlalchemy import select
+
+from ..extensions import db
+from ..models import (
+    CustomerReturn, CustomerReturnLine, InventoryBatch, InventoryMovement,
+    Payment, Refund, Sale, SaleLineAllocation,
+)
+from .inventory import IdempotencyConflict, InventoryOperationError
+from .sales import SaleOperationError
+
+
+CENT = Decimal("0.01")
+
+
+class ReturnOperationError(ValueError):
+    """A return or refund violates a business rule."""
+
+
+def _money(value):
+    amount = Decimal(str(value))
+    if not amount.is_finite() or amount < 0:
+        raise ReturnOperationError("Refund amount must be finite and non-negative.")
+    return amount.quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def _refund_payments(customer_return, payments, amount, actor_id, key):
+    remaining = amount
+    for payment in payments:
+        already_refunded = db.session.scalar(
+            select(db.func.coalesce(db.func.sum(Refund.amount), 0)).where(
+                Refund.payment_id == payment.id,
+                Refund.status == "processed",
+            )
+        )
+        available = payment.amount - Decimal(str(already_refunded or 0))
+        take = min(available, remaining)
+        if take <= 0:
+            continue
+        db.session.add(Refund(
+            customer_return_id=customer_return.id,
+            payment_id=payment.id,
+            idempotency_key=f"{key}:payment:{payment.id}",
+            amount=take,
+            status="processed",
+            processed_by_id=actor_id,
+        ))
+        remaining -= take
+        after = available - take
+        payment.status = (
+            "refunded" if after == 0 else "partially_refunded"
+        )
+        if remaining == 0:
+            break
+    if remaining != 0:
+        raise ReturnOperationError("Refund exceeds the remaining captured payment balance.")
+
+
+def process_customer_return(
+    *,
+    sale_id,
+    processed_by_id,
+    return_number,
+    idempotency_key,
+    items,
+    reason,
+    restock_resalable=False,
+):
+    """Return quantities by sale-allocation ID and refund their snapshot value.
+
+    items: [{"allocation_id": int, "quantity": decimal}]
+    A returned item always increases physical batch stock. If it is not
+    explicitly marked resalable, the batch is quarantined and excluded from
+    FEFO sales until a separate inspection/release workflow is implemented.
+    """
+    key = str(idempotency_key or "").strip()
+    number = str(return_number or "").strip()
+    reason = str(reason or "").strip()
+    if not key or len(key) > 100 or not number or len(number) > 40:
+        raise ReturnOperationError("Return number and idempotency key are required.")
+    if not reason:
+        raise ReturnOperationError("A return reason is required.")
+    if not isinstance(items, (list, tuple)) or not items:
+        raise ReturnOperationError("At least one return line is required.")
+
+    existing = db.session.scalar(
+        select(CustomerReturn).where(CustomerReturn.idempotency_key == key)
+    )
+    if existing:
+        return existing
+
+    sale = db.session.execute(
+        select(Sale).where(Sale.id == sale_id).with_for_update()
+    ).scalar_one_or_none()
+    if sale is None or sale.status != "posted":
+        raise ReturnOperationError("Only a posted sale can be returned.")
+
+    payments = db.session.scalars(
+        select(Payment).where(Payment.sale_id == sale.id).order_by(Payment.id).with_for_update()
+    ).all()
+    allocations = []
+    requested = {}
+    for item in items:
+        try:
+            allocation_id = int(item["allocation_id"])
+            quantity = Decimal(str(item["quantity"]))
+        except (KeyError, TypeError, ValueError):
+            raise ReturnOperationError("Each return line needs an allocation ID and quantity.") from None
+        if allocation_id <= 0 or not quantity.is_finite() or quantity <= 0:
+            raise ReturnOperationError("Return quantities and allocation IDs must be positive.")
+        if quantity.quantize(Decimal("0.001")) != quantity:
+            raise ReturnOperationError("Return quantity supports at most three decimal places.")
+        if allocation_id in requested:
+            raise ReturnOperationError("Duplicate allocation IDs are not allowed.")
+        requested[allocation_id] = quantity
+
+    allocation_rows = db.session.scalars(
+        select(SaleLineAllocation)
+        .where(SaleLineAllocation.id.in_(list(requested)))
+        .order_by(SaleLineAllocation.id)
+        .with_for_update()
+    ).all()
+    if len(allocation_rows) != len(requested):
+        raise ReturnOperationError("One or more sale allocations do not exist.")
+
+    refund_total = Decimal("0.00")
+    line_data = []
+    for allocation in allocation_rows:
+        if allocation.sale_line.sale_id != sale.id:
+            raise ReturnOperationError("An allocation does not belong to this sale.")
+        already = db.session.scalar(
+            select(db.func.coalesce(db.func.sum(CustomerReturnLine.quantity), 0))
+            .join(CustomerReturn, CustomerReturnLine.customer_return_id == CustomerReturn.id)
+            .where(
+                CustomerReturnLine.sale_line_allocation_id == allocation.id,
+                CustomerReturn.status == "posted",
+            )
+        )
+        available = allocation.quantity - Decimal(str(already or 0))
+        quantity = requested[allocation.id]
+        if quantity > available:
+            raise ReturnOperationError("Return quantity exceeds the unreturned sold quantity.")
+        refund = (quantity * allocation.unit_price).quantize(CENT, rounding=ROUND_HALF_UP)
+        refund_total += refund
+        line_data.append((allocation, quantity, refund))
+
+    refund_total = _money(refund_total)
+    if refund_total <= 0:
+        raise ReturnOperationError("A zero-value return cannot create a refund.")
+
+    customer_return = CustomerReturn(
+        return_number=number,
+        idempotency_key=key,
+        sale_id=sale.id,
+        processed_by_id=processed_by_id,
+        status="posted",
+        reason=reason,
+        refund_total=refund_total,
+    )
+    db.session.add(customer_return)
+    db.session.flush()
+
+    for allocation, quantity, refund in line_data:
+        batch = db.session.execute(
+            select(InventoryBatch)
+            .where(InventoryBatch.id == allocation.inventory_batch_id)
+            .with_for_update()
+        ).scalar_one()
+        can_restock = (
+            bool(restock_resalable)
+            and batch.expiry_date >= date.today()
+            and batch.status not in {"recalled", "quarantined", "expired"}
+        )
+        batch.quantity_remaining += quantity
+        if can_restock:
+            batch.status = "available"
+        elif batch.status not in {"recalled", "expired"}:
+            batch.status = "quarantined"
+
+        return_line = CustomerReturnLine(
+            customer_return_id=customer_return.id,
+            sale_line_allocation_id=allocation.id,
+            inventory_batch_id=batch.id,
+            quantity=quantity,
+            refund_amount=refund,
+            restocked=can_restock,
+        )
+        db.session.add(return_line)
+        db.session.add(InventoryMovement(
+            inventory_batch_id=batch.id,
+            movement_type="customer_return",
+            quantity_delta=quantity,
+            quantity_after=batch.quantity_remaining,
+            reference_type="customer_return_line",
+            reference_id=return_line.id if return_line.id else customer_return.id,
+            idempotency_key=f"{key}:allocation:{allocation.id}",
+            reason=reason,
+            created_by_id=processed_by_id,
+        ))
+
+    _refund_payments(customer_return, payments, refund_total, processed_by_id, key)
+    db.session.flush()
+    return customer_return
+
+
+def void_sale(*, sale_id, actor_id, reason, idempotency_key):
+    """Void a posted sale only when no customer return has been posted.
+
+    Restores every sale allocation to its original batch, records reversal
+    movements, and fully refunds captured payments in the same transaction.
+    """
+    reason = str(reason or "").strip()
+    key = str(idempotency_key or "").strip()
+    if not reason or not key or len(key) > 100:
+        raise ReturnOperationError("A reason and idempotency key are required.")
+
+    existing = db.session.scalar(
+        select(CustomerReturn).where(CustomerReturn.idempotency_key == key)
+    )
+    if existing:
+        raise IdempotencyConflict("This idempotency key has already been used by a customer return.")
+
+    sale = db.session.execute(
+        select(Sale).where(Sale.id == sale_id).with_for_update()
+    ).scalar_one_or_none()
+    if sale is None or sale.status != "posted":
+        raise ReturnOperationError("Only a posted sale can be voided.")
+    prior_returns = db.session.scalar(
+        select(CustomerReturn.id).where(
+            CustomerReturn.sale_id == sale.id,
+            CustomerReturn.status == "posted",
+        ).limit(1)
+    )
+    if prior_returns:
+        raise ReturnOperationError("A sale with posted customer returns cannot be voided.")
+
+    payments = db.session.scalars(
+        select(Payment).where(Payment.sale_id == sale.id).order_by(Payment.id).with_for_update()
+    ).all()
+    if not payments:
+        raise ReturnOperationError("Sale has no payment records to refund.")
+
+    allocations = db.session.scalars(
+        select(SaleLineAllocation)
+        .join(SaleLineAllocation.sale_line)
+        .where(SaleLineAllocation.sale_line.has(sale_id=sale.id))
+        .order_by(SaleLineAllocation.id)
+        .with_for_update()
+    ).all()
+    for allocation in allocations:
+        batch = db.session.execute(
+            select(InventoryBatch).where(
+                InventoryBatch.id == allocation.inventory_batch_id
+            ).with_for_update()
+        ).scalar_one()
+        batch.quantity_remaining += allocation.quantity
+        if batch.expiry_date >= date.today() and batch.status not in {"recalled", "quarantined"}:
+            batch.status = "available"
+        else:
+            batch.status = "expired" if batch.expiry_date < date.today() else batch.status
+        db.session.add(InventoryMovement(
+            inventory_batch_id=batch.id,
+            movement_type="reversal",
+            quantity_delta=allocation.quantity,
+            quantity_after=batch.quantity_remaining,
+            reference_type="sale_void",
+            reference_id=sale.id,
+            idempotency_key=f"{key}:allocation:{allocation.id}",
+            reason=reason,
+            created_by_id=actor_id,
+        ))
+
+    void_return = CustomerReturn(
+        return_number=f"VOID-{sale.sale_number}"[:40],
+        idempotency_key=key,
+        sale_id=sale.id,
+        processed_by_id=actor_id,
+        status="posted",
+        reason=f"Sale void: {reason}"[:255],
+        refund_total=sale.total_amount,
+    )
+    db.session.add(void_return)
+    db.session.flush()
+    for payment in payments:
+        already = db.session.scalar(
+            select(db.func.coalesce(db.func.sum(Refund.amount), 0)).where(
+                Refund.payment_id == payment.id,
+                Refund.status == "processed",
+            )
+        )
+        amount = payment.amount - Decimal(str(already or 0))
+        if amount > 0:
+            db.session.add(Refund(
+                customer_return_id=void_return.id,
+                payment_id=payment.id,
+                idempotency_key=f"{key}:payment:{payment.id}",
+                amount=amount,
+                status="processed",
+                processed_by_id=actor_id,
+            ))
+        payment.status = "refunded"
+    sale.status = "voided"
+    db.session.flush()
+    return void_return

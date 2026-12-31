@@ -4,7 +4,7 @@ from pharmacy.extensions import db
 from pharmacy.models import (
     AuditEvent, CustomerReturn, InventoryBatch, InventoryMovement, Payment, Refund, Sale,
 )
-from pharmacy.services.inventory import receive_goods_receipt_line
+from pharmacy.services.inventory import adjust_batch_quantity, receive_goods_receipt_line
 from pharmacy.services.returns import (
     ReturnOperationError, complete_refund, process_customer_return, void_sale,
 )
@@ -235,3 +235,70 @@ def test_return_idempotency_key_rejects_changed_line_payload(app):
         with pytest.raises(Exception, match="different request"):
             process_customer_return(**changed)
         db.session.rollback()
+
+
+
+def test_customer_return_rejects_batch_balance_above_received_quantity(app):
+    import pytest
+
+    with app.app_context():
+        user, batch_id, sale_id, allocation_id = _posted_sale("RETURN-CAP")
+        adjust_batch_quantity(
+            batch_id=batch_id,
+            quantity_delta=Decimal("3"),
+            created_by_id=user.id,
+            reason="Verified positive stock correction",
+            idempotency_key="return-cap-adjustment",
+        )
+        db.session.commit()
+
+        batch = db.session.get(InventoryBatch, batch_id)
+        assert batch.quantity_remaining == batch.quantity_received
+
+        with pytest.raises(ReturnOperationError, match="above its received quantity"):
+            process_customer_return(
+                sale_id=sale_id,
+                processed_by_id=user.id,
+                return_number="RET-CAP-001",
+                idempotency_key="return-cap-idem",
+                items=[{"allocation_id": allocation_id, "quantity": "1"}],
+                reason="Return after stock correction",
+            )
+        db.session.rollback()
+
+        assert db.session.get(InventoryBatch, batch_id).quantity_remaining == Decimal("25.000")
+        assert CustomerReturn.query.filter_by(idempotency_key="return-cap-idem").count() == 0
+        assert InventoryMovement.query.filter_by(idempotency_key="return-cap-idem:allocation:" + str(allocation_id)).count() == 0
+        assert Refund.query.filter_by(idempotency_key="return-cap-idem:payment:" + str(Payment.query.filter_by(sale_id=sale_id).one().id)).count() == 0
+
+
+def test_sale_void_rejects_batch_balance_above_received_quantity(app):
+    import pytest
+
+    with app.app_context():
+        user, batch_id, sale_id, _ = _posted_sale("VOID-CAP")
+        adjust_batch_quantity(
+            batch_id=batch_id,
+            quantity_delta=Decimal("3"),
+            created_by_id=user.id,
+            reason="Verified positive stock correction",
+            idempotency_key="void-cap-adjustment",
+        )
+        db.session.commit()
+
+        batch = db.session.get(InventoryBatch, batch_id)
+        assert batch.quantity_remaining == batch.quantity_received
+
+        with pytest.raises(ReturnOperationError, match="above its received quantity"):
+            void_sale(
+                sale_id=sale_id,
+                actor_id=user.id,
+                reason="Void after stock correction",
+                idempotency_key="void-cap-idem",
+            )
+        db.session.rollback()
+
+        assert db.session.get(InventoryBatch, batch_id).quantity_remaining == Decimal("25.000")
+        assert db.session.get(Sale, sale_id).status == "posted"
+        assert CustomerReturn.query.filter_by(idempotency_key="void-cap-idem").count() == 0
+        assert InventoryMovement.query.filter_by(idempotency_key="void-cap-idem:allocation:").count() == 0

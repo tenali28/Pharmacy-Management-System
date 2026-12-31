@@ -1,6 +1,7 @@
 """Pharmacy Operations Platform application package."""
 
 from flask import Flask, jsonify
+from flask_login import current_user
 
 from .config import Config
 from .extensions import csrf, db, login_manager, migrate
@@ -18,19 +19,18 @@ def create_app(config_overrides=None):
         app.config["SQLALCHEMY_DATABASE_URI"] = Config._database_uri()
 
     db.init_app(app)
-    # Batch mode is useful for SQLite table alterations, but it emits
-    # index-drop operations before table drops. On MySQL, an index may be
-    # required by a foreign key and cannot be dropped independently.
-    # This initial schema migration creates tables directly, so normal
-    # Alembic operations are portable across SQLite and MySQL.
+    # Avoid standalone index drops that can break MySQL foreign-key dependencies.
     migrate.init_app(app, db, compare_type=True, render_as_batch=False)
     csrf.init_app(app)
     login_manager.init_app(app)
     login_manager.login_view = "auth.login"
     login_manager.login_message_category = "warning"
 
-    # Import models so Alembic discovers all mapped tables.
     from . import models  # noqa: F401
+    from .routes.auth import bp as auth_bp
+    from .routes.dashboard import bp as dashboard_bp
+    app.register_blueprint(auth_bp)
+    app.register_blueprint(dashboard_bp)
 
     @app.get("/health/live")
     def liveness():
@@ -39,7 +39,6 @@ def create_app(config_overrides=None):
     @app.get("/health/ready")
     def readiness():
         from sqlalchemy import text
-
         try:
             db.session.execute(text("SELECT 1"))
         except Exception:

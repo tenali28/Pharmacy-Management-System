@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Suppliers · Pharmacy Operations{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div><p class="eyebrow">CATALOG / PROCUREMENT</p><h1>Suppliers</h1><p class="muted">Maintain supplier contacts used for purchasing and receiving.</p></div>
+  <a class="button button-secondary" href="{{ url_for('procurement.orders') }}">Purchase orders</a>
+</section>
+<div class="content-grid">
+  <section class="panel">
+    <div class="panel-heading"><div><h2>Supplier directory</h2><p class="muted">{{ suppliers|length }} supplier records</p></div></div>
+    {% if suppliers %}
+    <div class="table-wrap"><table><thead><tr><th>Supplier</th><th>Code</th><th>Contact</th><th>Status</th><th></th></tr></thead><tbody>
+    {% for supplier in suppliers %}
+      <tr><td><strong>{{ supplier.name }}</strong><small>{{ supplier.city or "—" }}{% if supplier.state_region %}, {{ supplier.state_region }}{% endif %}</small></td><td>{{ supplier.supplier_code }}</td><td>{{ supplier.phone or "—" }}<small>{{ supplier.email or "" }}</small></td><td><span class="status status-{{ 'active' if supplier.is_active else 'inactive' }}">{{ "Active" if supplier.is_active else "Inactive" }}</span></td><td>{% if supplier.is_active %}<form method="post" action="{{ url_for('procurement.deactivate_supplier', supplier_id=supplier.id) }}" onsubmit="return confirm('Deactivate this supplier? Existing purchase history will remain.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="text-button" type="submit">Deactivate</button></form>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody></table></div>
+    {% else %}<p class="empty-state">No suppliers yet. Add the first supplier using the form.</p>{% endif %}
+  </section>
+  <section class="panel form-panel">
+    <div class="panel-heading"><div><h2>Add supplier</h2><p class="muted">Supplier code must be unique.</p></div></div>
+    <form method="post" action="{{ url_for('procurement.create_supplier_route') }}" class="stack-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Supplier code <input name="supplier_code" maxlength="60" required placeholder="SUP-001"></label>
+      <label>Supplier name <input name="name" maxlength="180" required></label>
+      <div class="form-row"><label>Phone <input name="phone" maxlength="30" type="tel"></label><label>Email <input name="email" maxlength="254" type="email"></label></div>
+      <label>Address <input name="address_line" maxlength="255"></label>
+      <div class="form-row"><label>City <input name="city" maxlength="100"></label><label>State / region <input name="state_region" maxlength="100"></label></div>
+      <label>Postal code <input name="postal_code" maxlength="20"></label>
+      <label>Notes <textarea name="notes" rows="3"></textarea></label>
+      <button class="button button-primary" type="submit">Save supplier</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

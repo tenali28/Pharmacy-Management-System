@@ -39,7 +39,7 @@ def _refund_payments(customer_return, payments, amount, actor_id, key):
         already_refunded = db.session.scalar(
             select(db.func.coalesce(db.func.sum(Refund.amount), 0)).where(
                 Refund.payment_id == payment.id,
-                Refund.status == "processed",
+                Refund.status.in_({"pending", "processed"}),
             )
         )
         available = payment.amount - Decimal(str(already_refunded or 0))
@@ -51,14 +51,10 @@ def _refund_payments(customer_return, payments, amount, actor_id, key):
             payment_id=payment.id,
             idempotency_key=f"{key}:payment:{payment.id}",
             amount=take,
-            status="processed",
+            status="pending",
             processed_by_id=actor_id,
         ))
         remaining -= take
-        after = available - take
-        payment.status = (
-            "refunded" if after == 0 else "partially_refunded"
-        )
         if remaining == 0:
             break
     if remaining != 0:
@@ -325,7 +321,8 @@ def void_sale(*, sale_id, actor_id, reason, idempotency_key):
                 status="processed",
                 processed_by_id=actor_id,
             ))
-        payment.status = "refunded"
+        if amount > 0:
+            payment.status = "refund_pending"
     sale.status = "voided"
     record_audit_event(
         actor_id=actor_id,
@@ -337,3 +334,63 @@ def void_sale(*, sale_id, actor_id, reason, idempotency_key):
     )
     db.session.flush()
     return void_return
+
+
+
+def complete_refund(*, refund_id, actor_id, succeeded, gateway_reference=None, failure_reason=None):
+    """Record the gateway/operator outcome for a previously requested refund."""
+    refund = db.session.execute(
+        select(Refund).where(Refund.id == refund_id).with_for_update()
+    ).scalar_one_or_none()
+    if refund is None:
+        raise ReturnOperationError("Refund record does not exist.")
+    if refund.status != "pending":
+        raise ReturnOperationError("Only a pending refund can be completed.")
+
+    refund.processed_by_id = actor_id
+    if succeeded:
+        refund.status = "processed"
+        refund.gateway_reference = str(gateway_reference).strip() if gateway_reference else None
+        refund.failure_reason = None
+        refund.processed_at = datetime.now(timezone.utc)
+    else:
+        refund.status = "failed"
+        refund.failure_reason = str(failure_reason or "Refund processing failed.")[:255]
+        refund.processed_at = datetime.now(timezone.utc)
+
+    payment = db.session.execute(
+        select(Payment).where(Payment.id == refund.payment_id).with_for_update()
+    ).scalar_one()
+    completed = db.session.scalar(
+        select(db.func.coalesce(db.func.sum(Refund.amount), 0)).where(
+            Refund.payment_id == payment.id,
+            Refund.status == "processed",
+        )
+    )
+    pending = db.session.scalar(
+        select(db.func.coalesce(db.func.sum(Refund.amount), 0)).where(
+            Refund.payment_id == payment.id,
+            Refund.status == "pending",
+        )
+    )
+    completed = Decimal(str(completed or 0))
+    pending = Decimal(str(pending or 0))
+    if completed >= payment.amount:
+        payment.status = "refunded"
+    elif pending > 0:
+        payment.status = "refund_pending" if completed == 0 else "partially_refunded"
+    elif completed > 0:
+        payment.status = "partially_refunded"
+    elif payment.status == "refund_pending":
+        payment.status = "captured"
+
+    record_audit_event(
+        actor_id=actor_id,
+        action="refund.processed" if succeeded else "refund.failed",
+        entity_type="refund",
+        entity_id=refund.id,
+        reason=refund.failure_reason,
+        details={"amount": str(refund.amount), "payment_id": payment.id},
+    )
+    db.session.flush()
+    return refund

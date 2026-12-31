@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Medicine catalog · Pharmacy Operations{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div><p class="eyebrow">CATALOG / INVENTORY</p><h1>Medicine catalog</h1><p class="muted">Maintain the products and units referenced by purchasing and sales.</p></div>
+  <a class="button button-secondary" href="{{ url_for('procurement.orders') }}">Purchase orders</a>
+</section>
+<section class="panel" style="margin-bottom:20px">
+  <div class="panel-heading"><div><h2>Medicine directory</h2><p class="muted">{{ medicines|length }} medicine records · {{ medicines|selectattr("is_active")|list|length }} active</p></div></div>
+  {% if medicines %}
+  <div class="table-wrap"><table><thead><tr><th>Medicine</th><th>SKU</th><th>Category</th><th>Unit</th><th>Selling price</th><th>Reorder level</th><th>Status</th><th></th></tr></thead><tbody>
+  {% for item in medicines %}<tr>
+    <td><strong>{{ item.name }}</strong><small>{% if item.brand_name %}{{ item.brand_name }} · {% endif %}{{ item.generic_name or "Generic name not set" }}{% if item.strength %} · {{ item.strength }}{% endif %}{% if item.dosage_form %} · {{ item.dosage_form }}{% endif %}</small></td>
+    <td>{{ item.sku or "—" }}</td><td>{{ item.category.name }}</td><td>{{ item.unit.code }}</td>
+    <td>{{ "%.4f"|format(item.selling_price) }}</td><td>{{ "%.3f"|format(item.reorder_level) }}</td>
+    <td><span class="status status-{{ 'active' if item.is_active else 'inactive' }}">{{ "Active" if item.is_active else "Inactive" }}</span></td>
+    <td>{% if item.is_active and current_user.has_permission("catalog.manage") %}<form method="post" action="{{ url_for('catalog.deactivate_medicine', medicine_id=item.id) }}" onsubmit="return confirm('Deactivate this medicine? Historical records will remain.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="text-button" type="submit">Deactivate</button></form>{% endif %}</td>
+  </tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}<div class="empty-state"><h2>No medicines yet</h2><p>Create a category and unit, then add the first medicine.</p></div>{% endif %}
+</section>
+{% if current_user.has_permission("catalog.manage") %}
+<div class="content-grid">
+  <section class="panel">
+    <div class="panel-heading"><div><h2>Add medicine</h2><p class="muted">SKU and barcode are optional but unique when provided.</p></div></div>
+    {% if not active_categories or not active_units %}<div class="notice">Create at least one active category and one active unit before adding a medicine.</div>{% endif %}
+    <form method="post" action="{{ url_for('catalog.create_medicine_route') }}" class="stack-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Medicine name <input name="name" maxlength="180" required placeholder="e.g. Paracetamol"></label>
+      <div class="form-row"><label>SKU <input name="sku" maxlength="64" placeholder="MED-001"></label><label>Barcode <input name="barcode" maxlength="80"></label></div>
+      <div class="form-row"><label>Brand name <input name="brand_name" maxlength="120"></label><label>Generic name <input name="generic_name" maxlength="180"></label></div>
+      <div class="form-row"><label>Strength <input name="strength" maxlength="80" placeholder="e.g. 500 mg"></label><label>Dosage form <input name="dosage_form" maxlength="80" placeholder="e.g. Tablet"></label></div>
+      <div class="form-row">
+        <label>Category <select name="category_id" required><option value="">Select category</option>{% for x in active_categories %}<option value="{{ x.id }}">{{ x.name }}</option>{% endfor %}</select></label>
+        <label>Unit of measure <select name="unit_id" required><option value="">Select unit</option>{% for x in active_units %}<option value="{{ x.id }}">{{ x.code }} — {{ x.label }}</option>{% endfor %}</select></label>
+      </div>
+      <div class="form-row"><label>Selling price <input name="selling_price" type="number" min="0" step="0.0001" required placeholder="0.0000"></label><label>Reorder level <input name="reorder_level" type="number" min="0" step="0.001" value="0.000" required></label></div>
+      <button class="button button-primary" type="submit" {% if not active_categories or not active_units %}disabled{% endif %}>Save medicine</button>
+    </form>
+  </section>
+  <section style="display:grid;gap:20px;align-content:start">
+    <div class="panel"><div class="panel-heading"><div><h2>Categories</h2><p class="muted">{{ categories|length }} records</p></div></div>
+      {% if categories %}<ul>{% for x in categories %}<li>{{ x.name }}{% if not x.is_active %} <span class="status status-inactive">Inactive</span>{% endif %}</li>{% endfor %}</ul>{% else %}<p class="muted">No categories created.</p>{% endif %}
+      <form method="post" action="{{ url_for('catalog.create_category_route') }}" class="stack-form" style="margin-top:16px">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>New category name <input name="name" maxlength="100" required placeholder="e.g. Analgesics"></label>
+        <label>Description <input name="description" maxlength="255"></label><button class="button button-secondary" type="submit">Add category</button>
+      </form>
+    </div>
+    <div class="panel"><div class="panel-heading"><div><h2>Units of measure</h2><p class="muted">{{ units|length }} records</p></div></div>
+      {% if units %}<ul>{% for x in units %}<li>{{ x.code }} — {{ x.label }}{% if not x.is_active %} <span class="status status-inactive">Inactive</span>{% endif %}</li>{% endfor %}</ul>{% else %}<p class="muted">No units created.</p>{% endif %}
+      <form method="post" action="{{ url_for('catalog.create_unit_route') }}" class="stack-form" style="margin-top:16px">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Unit code <input name="code" maxlength="30" required placeholder="TABLET"></label>
+        <label>Unit label <input name="label" maxlength="60" required placeholder="Tablet"></label><button class="button button-secondary" type="submit">Add unit</button>
+      </form>
+    </div>
+  </section>
+</div>
+{% endif %}
+{% endblock %}

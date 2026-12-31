@@ -125,6 +125,12 @@ class InventoryMovement(db.Model):
 
     id = db.Column(ID_TYPE, primary_key=True)
     inventory_batch_id = db.Column(ID_TYPE, db.ForeignKey("inventory_batches.id", ondelete="RESTRICT"), nullable=False)
+    reverses_movement_id = db.Column(
+        ID_TYPE,
+        db.ForeignKey("inventory_movements.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     movement_type = db.Column(db.String(24), nullable=False)
     quantity_delta = db.Column(db.Numeric(12, 3), nullable=False)
     quantity_after = db.Column(db.Numeric(12, 3), nullable=False)
@@ -135,4 +141,15 @@ class InventoryMovement(db.Model):
     created_by_id = db.Column(ID_TYPE, db.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     inventory_batch = db.relationship("InventoryBatch")
+    reverses_movement = db.relationship(
+        "InventoryMovement",
+        remote_side=[id],
+        foreign_keys=[reverses_movement_id],
+        back_populates="reversal_movements",
+    )
+    reversal_movements = db.relationship(
+        "InventoryMovement",
+        foreign_keys=[reverses_movement_id],
+        back_populates="reverses_movement",
+    )
     created_by = db.relationship("User")

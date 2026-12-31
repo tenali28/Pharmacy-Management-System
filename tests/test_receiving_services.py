@@ -86,7 +86,7 @@ def test_receipt_rejects_over_receipt_without_adding_stock(app):
         with pytest.raises(GoodsReceivingError, match="exceeds the outstanding"):
             post_goods_receipt(
                 purchase_order_id=order.id, receipt_number="GR-OVER",
-                received_by_id=user.id,
+                supplier_invoice_number=None, received_by_id=user.id,
                 lines=[receipt_line(line, "10.001", "BATCH-OVER")],
             )
         db.session.rollback()
@@ -103,7 +103,7 @@ def test_receipt_rejects_expired_stock(app):
         with pytest.raises(GoodsReceivingError, match="expired"):
             post_goods_receipt(
                 purchase_order_id=order.id, receipt_number="GR-EXPIRED",
-                received_by_id=user.id, lines=[data],
+                supplier_invoice_number=None, received_by_id=user.id, lines=[data],
             )
         db.session.rollback()
         assert InventoryBatch.query.count() == 0
@@ -114,7 +114,7 @@ def test_receipt_rejects_duplicate_batch_for_medicine(app):
         user, order, line, medicine = seed_order()
         post_goods_receipt(
             purchase_order_id=order.id, receipt_number="GR-DUP-1",
-            received_by_id=user.id,
+            supplier_invoice_number=None, received_by_id=user.id,
             lines=[receipt_line(line, "2.000", "SAME-BATCH")],
         )
         db.session.commit()
@@ -134,7 +134,7 @@ def test_receipt_rejects_duplicate_batch_for_medicine(app):
         with pytest.raises(GoodsReceivingError, match="batch number already exists"):
             post_goods_receipt(
                 purchase_order_id=second_order.id, receipt_number="GR-DUP-2",
-                received_by_id=user.id,
+                supplier_invoice_number=None, received_by_id=user.id,
                 lines=[receipt_line(second_line, "1.000", "SAME-BATCH")],
             )
         db.session.rollback()

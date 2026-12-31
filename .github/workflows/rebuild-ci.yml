@@ -8,7 +8,7 @@ on:
 
 permissions:
   contents: read
-  actions: read
+  actions: write
 
 jobs:
   test:
@@ -47,19 +47,21 @@ jobs:
           FLASK_SECRET_KEY: ci-only-secret-key
           PHARMACY_TEST_DATABASE_URL: ${{ matrix.database == 'mysql' && 'mysql+pymysql://pharmacy:ci-pharmacy-password@127.0.0.1:3306/pharmacy_test?charset=utf8mb4' || 'sqlite://' }}
         run: python -m pytest -ra
-      - name: Generate and validate Alembic baseline
-        if: matrix.database == 'sqlite'
+      - name: Generate and exercise Alembic baseline
         env:
           FLASK_APP: wsgi.py
           FLASK_SECRET_KEY: ci-only-secret-key
-          SQLALCHEMY_DATABASE_URI: sqlite:///migration-check.db
+          SQLALCHEMY_DATABASE_URI: ${{ matrix.database == 'mysql' && 'mysql+pymysql://pharmacy:ci-pharmacy-password@127.0.0.1:3306/pharmacy_test?charset=utf8mb4' || 'sqlite:///migration-check.db' }}
         run: |
           if [ ! -d migrations ]; then
             flask db init
           fi
           flask db migrate -m "initial pharmacy platform schema"
           test -n "$(find migrations/versions -maxdepth 1 -name '*.py' -print -quit)"
-      - name: Upload generated migration review artifact
+          flask db upgrade
+          flask db downgrade base
+          flask db upgrade
+      - name: Upload generated SQLite migration review artifact
         if: matrix.database == 'sqlite'
         uses: actions/upload-artifact@v4
         with:

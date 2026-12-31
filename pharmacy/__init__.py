@@ -29,10 +29,12 @@ def create_app(config_overrides=None):
     from .routes.auth import bp as auth_bp
     from .routes.dashboard import bp as dashboard_bp
     from .routes.staff import bp as staff_bp
+    from .services.bootstrap import register_cli
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(dashboard_bp)
     app.register_blueprint(staff_bp)
+    register_cli(app)
 
     @app.get("/health/live")
     def liveness():

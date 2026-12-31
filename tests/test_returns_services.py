@@ -1,0 +1,130 @@
+from decimal import Decimal
+
+from pharmacy.extensions import db
+from pharmacy.models import (
+    CustomerReturn, InventoryBatch, InventoryMovement, Payment, Refund, Sale,
+)
+from pharmacy.services.inventory import receive_goods_receipt_line
+from pharmacy.services.returns import (
+    ReturnOperationError, process_customer_return, void_sale,
+)
+from pharmacy.services.sales import create_sale
+from tests.test_inventory_services import seed_receipt_line
+
+
+def _posted_sale(prefix):
+    user, receipt_line = seed_receipt_line()
+    batch = receive_goods_receipt_line(
+        receipt_line_id=receipt_line.id,
+        created_by_id=user.id,
+        selling_price=Decimal("5.5000"),
+        idempotency_key=f"{prefix}-receipt",
+    )
+    sale = create_sale(
+        sale_number=f"{prefix}-SALE",
+        cashier_id=user.id,
+        idempotency_key=f"{prefix}-sale-idem",
+        items=[{"medicine_id": batch.medicine_id, "quantity": "3"}],
+        payments=[{"payment_method": "cash", "amount": "16.50"}],
+    )
+    db.session.commit()
+    return user, batch.id, sale.id, sale.lines[0].allocations[0].id
+
+
+def test_customer_return_refunds_payment_and_quarantines_unverified_stock(app):
+    with app.app_context():
+        user, batch_id, sale_id, allocation_id = _posted_sale("RETURN")
+        returned = process_customer_return(
+            sale_id=sale_id,
+            processed_by_id=user.id,
+            return_number="RET-RETURN-001",
+            idempotency_key="return-idem-001",
+            items=[{"allocation_id": allocation_id, "quantity": "1"}],
+            reason="Customer returned sealed pack for inspection",
+            restock_resalable=False,
+        )
+        db.session.commit()
+
+        batch = db.session.get(InventoryBatch, batch_id)
+        payment = Payment.query.filter_by(sale_id=sale_id).one()
+        assert returned.refund_total == Decimal("5.50")
+        assert batch.quantity_remaining == Decimal("23.000")
+        assert batch.status == "quarantined"
+        assert payment.status == "partially_refunded"
+        assert Refund.query.filter_by(customer_return_id=returned.id).one().amount == Decimal("5.50")
+        movement = InventoryMovement.query.filter_by(
+            movement_type="customer_return"
+        ).one()
+        assert movement.quantity_delta == Decimal("1.000")
+
+
+def test_customer_return_cannot_exceed_unreturned_allocation_quantity(app):
+    with app.app_context():
+        user, _, sale_id, allocation_id = _posted_sale("RETURNOVER")
+        process_customer_return(
+            sale_id=sale_id,
+            processed_by_id=user.id,
+            return_number="RET-RETURNOVER-001",
+            idempotency_key="return-over-idem-001",
+            items=[{"allocation_id": allocation_id, "quantity": "2"}],
+            reason="First partial return",
+        )
+        db.session.commit()
+        import pytest
+        with pytest.raises(ReturnOperationError, match="exceeds"):
+            process_customer_return(
+                sale_id=sale_id,
+                processed_by_id=user.id,
+                return_number="RET-RETURNOVER-002",
+                idempotency_key="return-over-idem-002",
+                items=[{"allocation_id": allocation_id, "quantity": "2"}],
+                reason="Excess return",
+            )
+        db.session.rollback()
+
+
+def test_sale_void_restores_stock_and_refunds_remaining_payment(app):
+    with app.app_context():
+        user, batch_id, sale_id, _ = _posted_sale("VOID")
+        result = void_sale(
+            sale_id=sale_id,
+            actor_id=user.id,
+            reason="Duplicate checkout",
+            idempotency_key="void-idem-001",
+        )
+        db.session.commit()
+
+        sale = db.session.get(Sale, sale_id)
+        batch = db.session.get(InventoryBatch, batch_id)
+        payment = Payment.query.filter_by(sale_id=sale_id).one()
+        assert result.refund_total == Decimal("16.50")
+        assert sale.status == "voided"
+        assert batch.quantity_remaining == Decimal("25.000")
+        assert payment.status == "refunded"
+        assert Refund.query.filter_by(customer_return_id=result.id).one().amount == Decimal("16.50")
+        assert InventoryMovement.query.filter_by(
+            movement_type="reversal", reference_type="sale_void"
+        ).count() == 1
+
+
+def test_sale_with_customer_return_cannot_be_voided(app):
+    with app.app_context():
+        user, _, sale_id, allocation_id = _posted_sale("VOIDRETURN")
+        process_customer_return(
+            sale_id=sale_id,
+            processed_by_id=user.id,
+            return_number="RET-VOIDRETURN-001",
+            idempotency_key="return-voidreturn-001",
+            items=[{"allocation_id": allocation_id, "quantity": "1"}],
+            reason="Partial return",
+        )
+        db.session.commit()
+        import pytest
+        with pytest.raises(ReturnOperationError, match="cannot be voided"):
+            void_sale(
+                sale_id=sale_id,
+                actor_id=user.id,
+                reason="Attempt after return",
+                idempotency_key="void-after-return-001",
+            )
+        db.session.rollback()

@@ -176,3 +176,70 @@ class Payment(db.Model):
     )
     sale = db.relationship("Sale", back_populates="payments")
     received_by = db.relationship("User")
+
+
+
+class CustomerReturn(db.Model):
+    """Posted customer return; corrections are recorded as separate events."""
+
+    __tablename__ = "customer_returns"
+    __table_args__ = (
+        db.CheckConstraint("status IN ('posted', 'voided')", name="ck_customer_returns_status"),
+        db.CheckConstraint("refund_total >= 0", name="ck_customer_returns_refund_nonnegative"),
+        db.UniqueConstraint("return_number", name="uq_customer_returns_number"),
+        db.UniqueConstraint("idempotency_key", name="uq_customer_returns_idempotency"),
+    )
+
+    id = db.Column(ID_TYPE, primary_key=True)
+    return_number = db.Column(db.String(40), nullable=False)
+    idempotency_key = db.Column(db.String(100), nullable=False)
+    sale_id = db.Column(ID_TYPE, db.ForeignKey("sales.id", ondelete="RESTRICT"), nullable=False, index=True)
+    processed_by_id = db.Column(ID_TYPE, db.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="posted")
+    reason = db.Column(db.String(255), nullable=False)
+    refund_total = db.Column(db.Numeric(14, 2), nullable=False, default=Decimal("0.00"))
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    sale = db.relationship("Sale")
+    processed_by = db.relationship("User")
+    lines = db.relationship("CustomerReturnLine", back_populates="customer_return", lazy="selectin")
+
+
+class CustomerReturnLine(db.Model):
+    __tablename__ = "customer_return_lines"
+    __table_args__ = (
+        db.CheckConstraint("quantity > 0", name="ck_customer_return_lines_quantity_positive"),
+        db.CheckConstraint("refund_amount >= 0", name="ck_customer_return_lines_refund_nonnegative"),
+    )
+
+    id = db.Column(ID_TYPE, primary_key=True)
+    customer_return_id = db.Column(ID_TYPE, db.ForeignKey("customer_returns.id", ondelete="RESTRICT"), nullable=False, index=True)
+    sale_line_allocation_id = db.Column(ID_TYPE, db.ForeignKey("sale_line_allocations.id", ondelete="RESTRICT"), nullable=False, index=True)
+    inventory_batch_id = db.Column(ID_TYPE, db.ForeignKey("inventory_batches.id", ondelete="RESTRICT"), nullable=False, index=True)
+    quantity = db.Column(db.Numeric(12, 3), nullable=False)
+    refund_amount = db.Column(db.Numeric(14, 2), nullable=False)
+    restocked = db.Column(db.Boolean, nullable=False, default=False)
+    customer_return = db.relationship("CustomerReturn", back_populates="lines")
+    sale_line_allocation = db.relationship("SaleLineAllocation")
+    inventory_batch = db.relationship("InventoryBatch")
+
+
+class Refund(db.Model):
+    """A refund record tied to the original captured payment."""
+
+    __tablename__ = "refunds"
+    __table_args__ = (
+        db.CheckConstraint("amount > 0", name="ck_refunds_amount_positive"),
+        db.CheckConstraint("status IN ('processed', 'failed', 'reversed')", name="ck_refunds_status"),
+        db.UniqueConstraint("idempotency_key", name="uq_refunds_idempotency"),
+    )
+
+    id = db.Column(ID_TYPE, primary_key=True)
+    customer_return_id = db.Column(ID_TYPE, db.ForeignKey("customer_returns.id", ondelete="RESTRICT"), nullable=False, index=True)
+    payment_id = db.Column(ID_TYPE, db.ForeignKey("payments.id", ondelete="RESTRICT"), nullable=False, index=True)
+    idempotency_key = db.Column(db.String(100), nullable=False)
+    amount = db.Column(db.Numeric(14, 2), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="processed")
+    processed_by_id = db.Column(ID_TYPE, db.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    payment = db.relationship("Payment")
+    customer_return = db.relationship("CustomerReturn")
+    processed_by = db.relationship("User")

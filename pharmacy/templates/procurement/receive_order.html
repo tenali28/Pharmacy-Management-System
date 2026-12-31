@@ -26,7 +26,7 @@
             <td><input name="quantity_{{ line.id }}" type="number" min="0.001" max="{{ outstanding }}" step="0.001" placeholder="0.000" {% if outstanding <= 0 %}disabled{% endif %}></td>
             <td><input name="batch_{{ line.id }}" maxlength="80" placeholder="Batch ID" {% if outstanding <= 0 %}disabled{% endif %}></td>
             <td><input name="manufacture_{{ line.id }}" type="date" {% if outstanding <= 0 %}disabled{% endif %}></td>
-            <td><input name="expiry_{{ line.id }}" type="date" required {% if outstanding <= 0 %}disabled{% endif %}></td>
+            <td><input name="expiry_{{ line.id }}" type="date" {% if outstanding <= 0 %}disabled{% endif %}></td>
             <td><input name="cost_{{ line.id }}" type="number" min="0" step="0.0001" value="{{ '%.4f'|format(line.unit_cost) }}" {% if outstanding <= 0 %}disabled{% endif %}></td>
             <td><input name="price_{{ line.id }}" type="number" min="0" step="0.0001" value="{{ '%.4f'|format(line.medicine.selling_price) }}" {% if outstanding <= 0 %}disabled{% endif %}></td>
           </tr>

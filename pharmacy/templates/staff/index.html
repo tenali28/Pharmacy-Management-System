@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Staff administration{% endblock %}
+{% block content %}
+<h1>Staff administration</h1>
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}
+    <p role="status" class="alert alert-{{ category }}">{{ message }}</p>
+  {% endfor %}
+{% endwith %}
+
+<section aria-labelledby="create-staff-heading">
+  <h2 id="create-staff-heading">Create staff account</h2>
+  <form method="post" action="{{ url_for('staff.create') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="username">Username</label>
+    <input id="username" name="username" maxlength="80" required>
+    <label for="display_name">Display name</label>
+    <input id="display_name" name="display_name" maxlength="150" required>
+    <label for="email">Email (optional)</label>
+    <input id="email" name="email" type="email" maxlength="254">
+    <label for="password">Temporary password (minimum 12 characters)</label>
+    <input id="password" name="password" type="password" minlength="12" autocomplete="new-password" required>
+    <fieldset>
+      <legend>Roles</legend>
+      {% for role in roles %}
+        {% if role.code != "owner" %}
+          <label><input type="checkbox" name="role_codes" value="{{ role.code }}"> {{ role.name }}</label>
+        {% endif %}
+      {% else %}
+        <p>No assignable roles have been configured yet.</p>
+      {% endfor %}
+    </fieldset>
+    <button type="submit">Create account</button>
+  </form>
+</section>
+
+<section aria-labelledby="staff-list-heading">
+  <h2 id="staff-list-heading">Staff accounts</h2>
+  <table>
+    <thead><tr><th>Username</th><th>Name</th><th>Email</th><th>Roles</th><th>Status</th><th>Action</th></tr></thead>
+    <tbody>
+      {% for user in users %}
+        <tr>
+          <td>{{ user.username }}</td>
+          <td>{{ user.display_name }}</td>
+          <td>{{ user.email or "—" }}</td>
+          <td>{{ user.roles | map(attribute="name") | join(", ") or "—" }}</td>
+          <td>{{ "Active" if user.is_active else "Inactive" }}</td>
+          <td>
+            {% if user.is_active and user.id != current_user.id %}
+              <form method="post" action="{{ url_for('staff.deactivate', user_id=user.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit">Deactivate</button>
+              </form>
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="6">No staff accounts found.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

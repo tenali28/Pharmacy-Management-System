@@ -1,7 +1,6 @@
 """Pharmacy Operations Platform application package."""
 
 from flask import Flask, jsonify
-from flask_login import current_user
 
 from .config import Config
 from .extensions import csrf, db, login_manager, migrate
@@ -29,8 +28,11 @@ def create_app(config_overrides=None):
     from . import models  # noqa: F401
     from .routes.auth import bp as auth_bp
     from .routes.dashboard import bp as dashboard_bp
+    from .routes.staff import bp as staff_bp
+
     app.register_blueprint(auth_bp)
     app.register_blueprint(dashboard_bp)
+    app.register_blueprint(staff_bp)
 
     @app.get("/health/live")
     def liveness():

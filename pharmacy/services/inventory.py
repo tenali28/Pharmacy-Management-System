@@ -29,7 +29,10 @@ def _quantity(value):
         raise InventoryOperationError("Quantity must be a valid decimal.") from None
     if not quantity.is_finite():
         raise InventoryOperationError("Quantity must be finite.")
-    return quantity.quantize(Decimal("0.001"))
+    normalized = quantity.quantize(Decimal("0.001"))
+    if normalized != quantity:
+        raise InventoryOperationError("Quantity supports at most three decimal places.")
+    return normalized
 
 
 def _existing_idempotent_movement(key, movement_type, reference_type, reference_id, delta):

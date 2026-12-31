@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 import pytest
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError
 
 from pharmacy.extensions import db
 from pharmacy.models import Category, Medicine, Supplier, UnitOfMeasure
@@ -45,6 +45,8 @@ def test_catalog_rejects_negative_selling_price(app):
             unit=unit,
             selling_price=Decimal("-1.0000"),
         ))
-        with pytest.raises(IntegrityError):
+        # SQLite reports CHECK violations as IntegrityError; MySQL reports
+        # the same server-side CHECK violation as OperationalError.
+        with pytest.raises(DBAPIError):
             db.session.commit()
         db.session.rollback()

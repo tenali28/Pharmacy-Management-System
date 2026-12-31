@@ -1,6 +1,6 @@
 """Supplier and purchase-order screens."""
 
-from datetime import date
+from datetime import date, datetime, time, timezone
 
 from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -44,12 +44,8 @@ def create_supplier_route():
             postal_code=request.form.get("postal_code"),
             notes=request.form.get("notes"),
         )
-        record_audit_event(
-            actor_id=current_user.id,
-            action="catalog.supplier.created",
-            entity_type="supplier",
-            entity_id=supplier.id,
-        )
+        record_audit_event(actor_id=current_user.id, action="catalog.supplier.created",
+                           entity_type="supplier", entity_id=supplier.id)
         db.session.commit()
         flash("Supplier created successfully.", "success")
     except CatalogOperationError as exc:
@@ -72,12 +68,8 @@ def deactivate_supplier(supplier_id):
         return redirect(url_for("procurement.suppliers"))
     try:
         deactivate_catalog_record(supplier)
-        record_audit_event(
-            actor_id=current_user.id,
-            action="catalog.supplier.deactivated",
-            entity_type="supplier",
-            entity_id=supplier.id,
-        )
+        record_audit_event(actor_id=current_user.id, action="catalog.supplier.deactivated",
+                           entity_type="supplier", entity_id=supplier.id)
         db.session.commit()
         flash("Supplier deactivated. Existing purchase history is preserved.", "success")
     except Exception:
@@ -123,7 +115,7 @@ def new_order():
                 if medicine_id.strip()
             ]
             expected_raw = request.form.get("expected_at", "").strip()
-            expected_at = date.fromisoformat(expected_raw) if expected_raw else None
+            expected_at = datetime.combine(date.fromisoformat(expected_raw), time.min, tzinfo=timezone.utc) if expected_raw else None
             order = create_purchase_order(
                 order_number=request.form.get("order_number", ""),
                 supplier_id=int(request.form.get("supplier_id", "")),
@@ -143,9 +135,7 @@ def new_order():
             current_app.logger.exception("Could not create purchase order")
             flash("The purchase order could not be created. Check the order number and details.", "error")
 
-    return render_template(
-        "procurement/new_order.html", suppliers=suppliers, medicines=medicines
-    )
+    return render_template("procurement/new_order.html", suppliers=suppliers, medicines=medicines)
 
 
 @bp.post("/orders/<int:order_id>/submit")

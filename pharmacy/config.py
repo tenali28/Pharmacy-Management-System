@@ -26,7 +26,7 @@ class Config:
 
     @staticmethod
     def _database_uri():
-        explicit_uri = os.environ.get("DATABASE_URL")
+        explicit_uri = os.environ.get("SQLALCHEMY_DATABASE_URI") or os.environ.get("DATABASE_URL")
         if explicit_uri:
             return explicit_uri.replace("postgres://", "postgresql://", 1)
 

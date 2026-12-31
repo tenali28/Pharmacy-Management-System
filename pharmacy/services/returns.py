@@ -26,6 +26,35 @@ class ReturnOperationError(ValueError):
     """A return or refund violates a business rule."""
 
 
+def _get_reversible_sale_movement(*, batch_id, sale_line_id, quantity):
+    """Lock and validate the original sale movement before restoring stock."""
+    original = db.session.execute(
+        select(InventoryMovement)
+        .where(
+            InventoryMovement.inventory_batch_id == batch_id,
+            InventoryMovement.movement_type == "sale",
+            InventoryMovement.reference_type == "sale_line",
+            InventoryMovement.reference_id == sale_line_id,
+        )
+        .with_for_update()
+    ).scalar_one_or_none()
+    if original is None or original.quantity_delta >= 0:
+        raise ReturnOperationError(
+            "The original negative sale inventory movement could not be located."
+        )
+
+    already_reversed = db.session.scalar(
+        select(db.func.coalesce(db.func.sum(InventoryMovement.quantity_delta), 0))
+        .where(InventoryMovement.reverses_movement_id == original.id)
+    )
+    remaining_reversible = -original.quantity_delta - Decimal(str(already_reversed or 0))
+    if quantity > remaining_reversible:
+        raise ReturnOperationError(
+            "Return or void quantity exceeds the original movement's remaining reversible quantity."
+        )
+    return original
+
+
 def _money(value):
     amount = Decimal(str(value))
     if not amount.is_finite() or amount < 0:
@@ -228,18 +257,11 @@ def process_customer_return(
         )
         db.session.add(return_line)
         db.session.flush()
-        original_sale_movement = db.session.scalar(
-            select(InventoryMovement).where(
-                InventoryMovement.inventory_batch_id == batch.id,
-                InventoryMovement.movement_type == "sale",
-                InventoryMovement.reference_type == "sale_line",
-                InventoryMovement.reference_id == allocation.sale_line_id,
-            )
+        original_sale_movement = _get_reversible_sale_movement(
+            batch_id=batch.id,
+            sale_line_id=allocation.sale_line_id,
+            quantity=quantity,
         )
-        if original_sale_movement is None:
-            raise ReturnOperationError(
-                "The original sale inventory movement could not be located."
-            )
 
         db.session.add(InventoryMovement(
             inventory_batch_id=batch.id,
@@ -329,18 +351,11 @@ def void_sale(*, sale_id, actor_id, reason, idempotency_key):
             batch.status = "available"
         else:
             batch.status = "expired" if batch.expiry_date < date.today() else batch.status
-        original_sale_movement = db.session.scalar(
-            select(InventoryMovement).where(
-                InventoryMovement.inventory_batch_id == batch.id,
-                InventoryMovement.movement_type == "sale",
-                InventoryMovement.reference_type == "sale_line",
-                InventoryMovement.reference_id == allocation.sale_line_id,
-            )
+        original_sale_movement = _get_reversible_sale_movement(
+            batch_id=batch.id,
+            sale_line_id=allocation.sale_line_id,
+            quantity=allocation.quantity,
         )
-        if original_sale_movement is None:
-            raise ReturnOperationError(
-                "The original sale inventory movement could not be located."
-            )
 
         db.session.add(InventoryMovement(
             inventory_batch_id=batch.id,

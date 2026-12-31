@@ -7,6 +7,8 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from ..extensions import db, login_manager
 
 
+ID_TYPE = db.BigInteger().with_variant(db.Integer, "sqlite")
+
 user_roles = db.Table(
     "user_roles",
     db.Column("user_id", db.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
@@ -23,7 +25,7 @@ role_permissions = db.Table(
 class User(db.Model):
     __tablename__ = "users"
 
-    id = db.Column(db.BigInteger, primary_key=True)
+    id = db.Column(ID_TYPE, primary_key=True)
     username = db.Column(db.String(80), nullable=False, unique=True)
     email = db.Column(db.String(254), unique=True)
     password_hash = db.Column(db.String(255), nullable=False)
@@ -66,7 +68,7 @@ class User(db.Model):
 class Role(db.Model):
     __tablename__ = "roles"
 
-    id = db.Column(db.BigInteger, primary_key=True)
+    id = db.Column(ID_TYPE, primary_key=True)
     code = db.Column(db.String(60), nullable=False, unique=True)
     name = db.Column(db.String(100), nullable=False)
     description = db.Column(db.String(255))
@@ -78,7 +80,7 @@ class Role(db.Model):
 class Permission(db.Model):
     __tablename__ = "permissions"
 
-    id = db.Column(db.BigInteger, primary_key=True)
+    id = db.Column(ID_TYPE, primary_key=True)
     code = db.Column(db.String(100), nullable=False, unique=True)
     description = db.Column(db.String(255), nullable=False)
     roles = db.relationship("Role", secondary=role_permissions, back_populates="permissions")

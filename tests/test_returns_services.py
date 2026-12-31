@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from pharmacy.extensions import db
 from pharmacy.models import (
-    CustomerReturn, InventoryBatch, InventoryMovement, Payment, Refund, Sale,
+    AuditEvent, CustomerReturn, InventoryBatch, InventoryMovement, Payment, Refund, Sale,
 )
 from pharmacy.services.inventory import receive_goods_receipt_line
 from pharmacy.services.returns import (
@@ -56,6 +56,8 @@ def test_customer_return_refunds_payment_and_quarantines_unverified_stock(app):
             movement_type="customer_return"
         ).one()
         assert movement.quantity_delta == Decimal("1.000")
+        event = AuditEvent.query.filter_by(action="customer_return.posted").one()
+        assert event.entity_id == returned.id
 
 
 def test_customer_return_cannot_exceed_unreturned_allocation_quantity(app):
@@ -105,6 +107,8 @@ def test_sale_void_restores_stock_and_refunds_remaining_payment(app):
         assert InventoryMovement.query.filter_by(
             movement_type="reversal", reference_type="sale_void"
         ).count() == 1
+        event = AuditEvent.query.filter_by(action="sale.voided").one()
+        assert event.entity_id == sale_id
 
 
 def test_sale_with_customer_return_cannot_be_voided(app):

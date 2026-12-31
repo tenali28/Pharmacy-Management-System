@@ -195,13 +195,14 @@ def process_customer_return(
             restocked=can_restock,
         )
         db.session.add(return_line)
+        db.session.flush()
         db.session.add(InventoryMovement(
             inventory_batch_id=batch.id,
             movement_type="customer_return",
             quantity_delta=quantity,
             quantity_after=batch.quantity_remaining,
             reference_type="customer_return_line",
-            reference_id=return_line.id if return_line.id else customer_return.id,
+            reference_id=return_line.id,
             idempotency_key=f"{key}:allocation:{allocation.id}",
             reason=reason,
             created_by_id=processed_by_id,

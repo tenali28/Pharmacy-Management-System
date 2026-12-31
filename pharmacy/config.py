@@ -3,6 +3,10 @@
 import os
 from urllib.parse import quote_plus
 
+from dotenv import load_dotenv
+
+load_dotenv()
+
 
 class Config:
     SECRET_KEY = os.environ.get("FLASK_SECRET_KEY")
@@ -24,7 +28,6 @@ class Config:
     def _database_uri():
         explicit_uri = os.environ.get("DATABASE_URL")
         if explicit_uri:
-            # Normalize legacy postgres:// URLs if a deployment provider supplies one.
             return explicit_uri.replace("postgres://", "postgresql://", 1)
 
         required = ("DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME")
@@ -41,11 +44,3 @@ class Config:
         password = quote_plus(os.environ["DB_PASSWORD"])
         database = os.environ["DB_NAME"]
         return f"mysql+pymysql://{user}:{password}@{host}:{port}/{database}?charset=utf8mb4"
-
-    @classmethod
-    def from_environment(cls):
-        config = {key: value for key, value in vars(cls).items() if key.isupper()}
-        config["SQLALCHEMY_DATABASE_URI"] = cls._database_uri()
-        if not config["SECRET_KEY"]:
-            raise RuntimeError("Set FLASK_SECRET_KEY before starting the application.")
-        return config

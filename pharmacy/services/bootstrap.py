@@ -31,7 +31,7 @@ PERMISSIONS = {
 ROLE_PERMISSIONS = {
     "owner": tuple(PERMISSIONS),
     "pharmacist": (
-        "dashboard.view", "catalog.view", "inventory.view",
+        "dashboard.view", "catalog.view", "inventory.view", "inventory.inspect",
         "sales.create", "sales.view", "returns.process", "reports.view",
     ),
     "cashier": (

@@ -228,8 +228,22 @@ def process_customer_return(
         )
         db.session.add(return_line)
         db.session.flush()
+        original_sale_movement = db.session.scalar(
+            select(InventoryMovement).where(
+                InventoryMovement.inventory_batch_id == batch.id,
+                InventoryMovement.movement_type == "sale",
+                InventoryMovement.reference_type == "sale_line",
+                InventoryMovement.reference_id == allocation.sale_line_id,
+            )
+        )
+        if original_sale_movement is None:
+            raise ReturnOperationError(
+                "The original sale inventory movement could not be located."
+            )
+
         db.session.add(InventoryMovement(
             inventory_batch_id=batch.id,
+            reverses_movement_id=original_sale_movement.id,
             movement_type="customer_return",
             quantity_delta=quantity,
             quantity_after=batch.quantity_remaining,
@@ -315,8 +329,22 @@ def void_sale(*, sale_id, actor_id, reason, idempotency_key):
             batch.status = "available"
         else:
             batch.status = "expired" if batch.expiry_date < date.today() else batch.status
+        original_sale_movement = db.session.scalar(
+            select(InventoryMovement).where(
+                InventoryMovement.inventory_batch_id == batch.id,
+                InventoryMovement.movement_type == "sale",
+                InventoryMovement.reference_type == "sale_line",
+                InventoryMovement.reference_id == allocation.sale_line_id,
+            )
+        )
+        if original_sale_movement is None:
+            raise ReturnOperationError(
+                "The original sale inventory movement could not be located."
+            )
+
         db.session.add(InventoryMovement(
             inventory_batch_id=batch.id,
+            reverses_movement_id=original_sale_movement.id,
             movement_type="reversal",
             quantity_delta=allocation.quantity,
             quantity_after=batch.quantity_remaining,

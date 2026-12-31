@@ -89,29 +89,6 @@ def process_customer_return(
     if not isinstance(items, (list, tuple)) or not items:
         raise ReturnOperationError("At least one return line is required.")
 
-    existing = db.session.scalar(
-        select(CustomerReturn).where(CustomerReturn.idempotency_key == key)
-    )
-    if existing:
-        if (
-            existing.sale_id != sale_id
-            or existing.return_number != number
-            or existing.reason != reason
-            or existing.status != "posted"
-        ):
-            raise IdempotencyConflict("Return idempotency key was reused for a different request.")
-        return existing
-
-    sale = db.session.execute(
-        select(Sale).where(Sale.id == sale_id).with_for_update()
-    ).scalar_one_or_none()
-    if sale is None or sale.status != "posted":
-        raise ReturnOperationError("Only a posted sale can be returned.")
-
-    payments = db.session.scalars(
-        select(Payment).where(Payment.sale_id == sale.id).order_by(Payment.id).with_for_update()
-    ).all()
-    allocations = []
     requested = {}
     for item in items:
         try:
@@ -127,6 +104,34 @@ def process_customer_return(
             raise ReturnOperationError("Duplicate allocation IDs are not allowed.")
         requested[allocation_id] = quantity
 
+    existing = db.session.scalar(
+        select(CustomerReturn).where(CustomerReturn.idempotency_key == key)
+    )
+    if existing:
+        stored = {
+            line.sale_line_allocation_id: Decimal(str(line.quantity))
+            for line in existing.lines
+        }
+        if (
+            existing.sale_id != sale_id
+            or existing.return_number != number
+            or existing.reason != reason
+            or existing.status != "posted"
+            or stored != requested
+            or any(line.restocked != bool(restock_resalable) for line in existing.lines)
+        ):
+            raise IdempotencyConflict("Return idempotency key was reused for a different request.")
+        return existing
+
+    sale = db.session.execute(
+        select(Sale).where(Sale.id == sale_id).with_for_update()
+    ).scalar_one_or_none()
+    if sale is None or sale.status != "posted":
+        raise ReturnOperationError("Only a posted sale can be returned.")
+
+    payments = db.session.scalars(
+        select(Payment).where(Payment.sale_id == sale.id).order_by(Payment.id).with_for_update()
+    ).all()
     allocation_rows = db.session.scalars(
         select(SaleLineAllocation)
         .where(SaleLineAllocation.id.in_(list(requested)))
@@ -153,7 +158,25 @@ def process_customer_return(
         quantity = requested[allocation.id]
         if quantity > available:
             raise ReturnOperationError("Return quantity exceeds the unreturned sold quantity.")
-        refund = (quantity * allocation.unit_price).quantize(CENT, rounding=ROUND_HALF_UP)
+        # Prorate sale-level discount and tax across gross line value. Use a
+        # cumulative target per allocation so repeated partial returns cannot
+        # gain or lose cents through independent rounding.
+        if sale.subtotal <= 0:
+            raise ReturnOperationError("Sale subtotal must be positive to calculate a return.")
+        ratio = Decimal(str(sale.total_amount)) / Decimal(str(sale.subtotal))
+        previously_refunded = db.session.scalar(
+            select(db.func.coalesce(db.func.sum(CustomerReturnLine.refund_amount), 0))
+            .join(CustomerReturn, CustomerReturnLine.customer_return_id == CustomerReturn.id)
+            .where(
+                CustomerReturnLine.sale_line_allocation_id == allocation.id,
+                CustomerReturn.status == "posted",
+            )
+        )
+        previously_returned = Decimal(str(already or 0))
+        cumulative_gross = (previously_returned + quantity) * allocation.unit_price
+        cumulative_refund = (cumulative_gross * ratio).quantize(CENT, rounding=ROUND_HALF_UP)
+        refund = cumulative_refund - Decimal(str(previously_refunded or 0))
+        refund = _money(refund)
         refund_total += refund
         line_data.append((allocation, quantity, refund))
 

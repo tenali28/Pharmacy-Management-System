@@ -20,6 +20,7 @@ def test_sale_snapshots_allocations_and_payment_persist(app):
         )
         sale = Sale(
             sale_number="SALE-MODEL-1",
+            idempotency_key="sale-model-1",
             cashier_id=user.id,
             status="posted",
             subtotal=Decimal("11.00"),
@@ -70,6 +71,7 @@ def test_sale_total_must_match_components(app):
         user, _ = seed_receipt_line()
         db.session.add(Sale(
             sale_number="SALE-BAD-TOTAL",
+            idempotency_key="sale-bad-total",
             cashier_id=user.id,
             subtotal=Decimal("10.00"),
             discount_amount=Decimal("1.00"),
@@ -86,6 +88,7 @@ def test_payment_amount_must_be_positive(app):
         user, _ = seed_receipt_line()
         sale = Sale(
             sale_number="SALE-PAYMENT-TEST",
+            idempotency_key="sale-payment-test",
             cashier_id=user.id,
             subtotal=Decimal("1.00"),
             discount_amount=Decimal("0.00"),

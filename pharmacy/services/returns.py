@@ -207,7 +207,12 @@ def process_customer_return(
             and batch.expiry_date >= date.today()
             and batch.status not in {"recalled", "quarantined", "expired"}
         )
-        batch.quantity_remaining += quantity
+        restored_balance = batch.quantity_remaining + quantity
+        if restored_balance > batch.quantity_received:
+            raise ReturnOperationError(
+                "Return would increase batch stock above its received quantity."
+            )
+        batch.quantity_remaining = restored_balance
         if can_restock:
             batch.status = "available"
         elif batch.status not in {"recalled", "expired"}:
@@ -300,7 +305,12 @@ def void_sale(*, sale_id, actor_id, reason, idempotency_key):
                 InventoryBatch.id == allocation.inventory_batch_id
             ).with_for_update()
         ).scalar_one()
-        batch.quantity_remaining += allocation.quantity
+        restored_balance = batch.quantity_remaining + allocation.quantity
+        if restored_balance > batch.quantity_received:
+            raise ReturnOperationError(
+                "Sale void would increase batch stock above its received quantity."
+            )
+        batch.quantity_remaining = restored_balance
         if batch.expiry_date >= date.today() and batch.status not in {"recalled", "quarantined"}:
             batch.status = "available"
         else:

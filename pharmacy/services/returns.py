@@ -16,7 +16,7 @@ from ..models import (
     Payment, Refund, Sale, SaleLineAllocation,
 )
 from .inventory import IdempotencyConflict, InventoryOperationError
-from .sales import SaleOperationError
+from .audit import record_audit_event
 
 
 CENT = Decimal("0.01")
@@ -216,6 +216,14 @@ def process_customer_return(
         ))
 
     _refund_payments(customer_return, payments, refund_total, processed_by_id, key)
+    record_audit_event(
+        actor_id=processed_by_id,
+        action="customer_return.posted",
+        entity_type="customer_return",
+        entity_id=customer_return.id,
+        reason=reason,
+        details={"sale_id": sale.id, "refund_total": str(refund_total), "line_count": len(line_data)},
+    )
     db.session.flush()
     return customer_return
 
@@ -319,5 +327,13 @@ def void_sale(*, sale_id, actor_id, reason, idempotency_key):
             ))
         payment.status = "refunded"
     sale.status = "voided"
+    record_audit_event(
+        actor_id=actor_id,
+        action="sale.voided",
+        entity_type="sale",
+        entity_id=sale.id,
+        reason=reason,
+        details={"refund_total": str(sale.total_amount), "allocation_count": len(allocations)},
+    )
     db.session.flush()
     return void_return

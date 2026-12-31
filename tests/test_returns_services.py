@@ -6,7 +6,7 @@ from pharmacy.models import (
 )
 from pharmacy.services.inventory import receive_goods_receipt_line
 from pharmacy.services.returns import (
-    ReturnOperationError, process_customer_return, void_sale,
+    ReturnOperationError, complete_refund, process_customer_return, void_sale,
 )
 from pharmacy.services.sales import create_sale
 from tests.test_inventory_services import seed_receipt_line
@@ -50,7 +50,7 @@ def test_customer_return_refunds_payment_and_quarantines_unverified_stock(app):
         assert returned.refund_total == Decimal("5.50")
         assert batch.quantity_remaining == Decimal("23.000")
         assert batch.status == "quarantined"
-        assert payment.status == "partially_refunded"
+        assert payment.status == "refund_pending"
         assert Refund.query.filter_by(customer_return_id=returned.id).one().amount == Decimal("5.50")
         movement = InventoryMovement.query.filter_by(
             movement_type="customer_return"
@@ -102,7 +102,7 @@ def test_sale_void_restores_stock_and_refunds_remaining_payment(app):
         assert result.refund_total == Decimal("16.50")
         assert sale.status == "voided"
         assert batch.quantity_remaining == Decimal("25.000")
-        assert payment.status == "refunded"
+        assert payment.status == "refund_pending"
         assert Refund.query.filter_by(customer_return_id=result.id).one().amount == Decimal("16.50")
         assert InventoryMovement.query.filter_by(
             movement_type="reversal", reference_type="sale_void"
@@ -132,3 +132,34 @@ def test_sale_with_customer_return_cannot_be_voided(app):
                 idempotency_key="void-after-return-001",
             )
         db.session.rollback()
+
+
+
+def test_refund_only_updates_payment_after_confirmed_processing(app):
+    with app.app_context():
+        user, _, sale_id, allocation_id = _posted_sale("REFUNDSTATE")
+        returned = process_customer_return(
+            sale_id=sale_id,
+            processed_by_id=user.id,
+            return_number="RET-REFUNDSTATE-001",
+            idempotency_key="return-refundstate-001",
+            items=[{"allocation_id": allocation_id, "quantity": "1"}],
+            reason="Customer return awaiting payment gateway",
+        )
+        db.session.commit()
+        refund = Refund.query.filter_by(customer_return_id=returned.id).one()
+        payment = Payment.query.filter_by(sale_id=sale_id).one()
+        assert refund.status == "pending"
+        assert payment.status == "refund_pending"
+
+        complete_refund(
+            refund_id=refund.id,
+            actor_id=user.id,
+            succeeded=True,
+            gateway_reference="GATEWAY-REF-001",
+        )
+        db.session.commit()
+        assert refund.status == "processed"
+        assert refund.gateway_reference == "GATEWAY-REF-001"
+        assert payment.status == "partially_refunded"
+        assert AuditEvent.query.filter_by(action="refund.processed").count() == 1

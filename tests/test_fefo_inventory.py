@@ -68,3 +68,65 @@ def test_fefo_shortage_does_not_partially_consume_stock(app):
         assert InventoryMovement.query.filter_by(
             reference_type="sale_line", reference_id=502
         ).count() == 0
+
+
+
+def test_mysql_concurrent_sales_cannot_oversell_one_batch(app):
+    """InnoDB row locks must serialize competing stock consumption."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from sqlalchemy import func, select
+
+    from pharmacy.models import InventoryBatch, Sale
+    from pharmacy.services.sales import SaleOperationError, create_sale
+
+    with app.app_context():
+        if db.engine.dialect.name != "mysql":
+            pytest.skip("This integration test requires MySQL/InnoDB row locking.")
+        user, line = seed_receipt_line()
+        batch = receive_goods_receipt_line(
+            receipt_line_id=line.id,
+            created_by_id=user.id,
+            selling_price=Decimal("5.5000"),
+            idempotency_key="mysql-concurrency-receipt",
+        )
+        medicine_id = batch.medicine_id
+        user_id = user.id
+        batch_id = batch.id
+        db.session.commit()
+
+    barrier = Barrier(2)
+
+    def attempt(index):
+        with app.app_context():
+            barrier.wait(timeout=10)
+            try:
+                sale = create_sale(
+                    sale_number=f"MYSQL-CONCURRENT-{index}",
+                    cashier_id=user_id,
+                    idempotency_key=f"mysql-concurrent-idem-{index}",
+                    items=[{"medicine_id": medicine_id, "quantity": "15"}],
+                    payments=[{"payment_method": "cash", "amount": "82.50"}],
+                )
+                db.session.commit()
+                return ("posted", sale.id)
+            except Exception as exc:
+                db.session.rollback()
+                if isinstance(exc, (SaleOperationError, InventoryOperationError)):
+                    return ("rejected", str(exc))
+                raise
+            finally:
+                db.session.remove()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        outcomes = list(executor.map(attempt, (1, 2)))
+
+    assert sorted(outcome[0] for outcome in outcomes) == ["posted", "rejected"]
+    with app.app_context():
+        batch = db.session.get(InventoryBatch, batch_id)
+        posted_count = db.session.scalar(
+            select(func.count(Sale.id)).where(Sale.status == "posted")
+        )
+        assert batch.quantity_remaining == Decimal("10.000")
+        assert posted_count == 1

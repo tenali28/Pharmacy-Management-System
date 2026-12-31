@@ -44,6 +44,8 @@ class User(db.Model):
         self.password_hash = generate_password_hash(password)
 
     def check_password(self, password):
+        if not isinstance(password, str):
+            return False
         return check_password_hash(self.password_hash, password)
 
     def has_permission(self, permission_code):

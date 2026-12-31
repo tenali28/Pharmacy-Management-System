@@ -188,10 +188,12 @@ def create_sale(
         status="draft",
         cashier_id=cashier_id,
         currency_code="INR",
-        subtotal=ZERO_MONEY,
+        # Keep the draft row valid under database CHECK constraints before
+        # sale lines are allocated and the final subtotal is known.
+        subtotal=discount,
         discount_amount=discount,
         tax_amount=tax,
-        total_amount=ZERO_MONEY,
+        total_amount=tax,
         notes=(str(notes).strip()[:500] or None) if notes is not None else None,
     )
     db.session.add(sale)

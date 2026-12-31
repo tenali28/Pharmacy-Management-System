@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 from pharmacy import create_app
@@ -9,7 +11,7 @@ def app():
     app = create_app({
         "TESTING": True,
         "SECRET_KEY": "test-only-secret-key",
-        "SQLALCHEMY_DATABASE_URI": "sqlite://",
+        "SQLALCHEMY_DATABASE_URI": os.environ.get("PHARMACY_TEST_DATABASE_URL", "sqlite://"),
         "WTF_CSRF_ENABLED": False,
     })
     with app.app_context():

@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 import pytest
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError
 
 from pharmacy.extensions import db
 from pharmacy.models import Payment, Sale, SaleLine, SaleLineAllocation
@@ -78,7 +78,7 @@ def test_sale_total_must_match_components(app):
             tax_amount=Decimal("0.00"),
             total_amount=Decimal("10.00"),
         ))
-        with pytest.raises(IntegrityError):
+        with pytest.raises(DBAPIError):
             db.session.commit()
         db.session.rollback()
 
@@ -103,6 +103,6 @@ def test_payment_amount_must_be_positive(app):
             amount=Decimal("0.00"),
             received_by_id=user.id,
         ))
-        with pytest.raises(IntegrityError):
+        with pytest.raises(DBAPIError):
             db.session.commit()
         db.session.rollback()

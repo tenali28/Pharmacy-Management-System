@@ -21,8 +21,12 @@ class Sale(db.Model):
         db.CheckConstraint("tax_amount >= 0", name="ck_sales_tax_nonnegative"),
         db.CheckConstraint("total_amount >= 0", name="ck_sales_total_nonnegative"),
         db.CheckConstraint(
-            "discount_amount + tax_amount + subtotal >= 0",
-            name="ck_sales_total_components_nonnegative",
+            "discount_amount <= subtotal",
+            name="ck_sales_discount_lte_subtotal",
+        ),
+        db.CheckConstraint(
+            "total_amount = subtotal - discount_amount + tax_amount",
+            name="ck_sales_total_matches_components",
         ),
     )
 

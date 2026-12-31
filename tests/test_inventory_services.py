@@ -127,3 +127,20 @@ def test_adjustment_cannot_make_stock_negative(app):
                 idempotency_key="adjust-stock-4",
             )
         db.session.rollback()
+
+
+def test_quantity_precision_is_rejected_instead_of_silently_rounded(app):
+    with app.app_context():
+        user, line = seed_receipt_line()
+        batch = receive_goods_receipt_line(
+            receipt_line_id=line.id, created_by_id=user.id,
+            selling_price=Decimal("5.5000"), idempotency_key="precision-receipt",
+        )
+        with pytest.raises(InventoryOperationError, match="three decimal places"):
+            adjust_batch_quantity(
+                batch_id=batch.id, quantity_delta=Decimal("-0.0001"),
+                created_by_id=user.id, reason="Precision boundary test",
+                idempotency_key="precision-adjustment",
+            )
+        db.session.rollback()
+        assert batch.quantity_remaining == Decimal("25.000")

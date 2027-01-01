@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from ..extensions import db
-from ..models import GoodsReceipt, InventoryBatch, PurchaseOrder, SupplierReturn
+from ..models import GoodsReceipt, GoodsReceiptLine, InventoryBatch, PurchaseOrder, SupplierReturn
 from ..services.inventory import InventoryOperationError
 from ..services.supplier_returns import process_supplier_return
 from .auth import permission_required

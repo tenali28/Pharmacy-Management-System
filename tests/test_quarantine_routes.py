@@ -17,6 +17,9 @@ def seed_quarantine_user(*, permission=True):
         if permission else
         [Permission(code="catalog.view", description="View catalog")]
     )
+    # A role only grants permissions to users when it is assigned through
+    # the user_roles relationship.
+    user.roles = [role]
     category = Category(name="Quarantine Route Category")
     unit = UnitOfMeasure(code="QROUTE", label="Unit")
     db.session.add_all([user, role, category, unit])

@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from ..extensions import db
-from ..models import InventoryBatch, SupplierReturn
+from ..models import GoodsReceipt, InventoryBatch, PurchaseOrder, SupplierReturn
 from ..services.inventory import InventoryOperationError
 from ..services.supplier_returns import process_supplier_return
 from .auth import permission_required
@@ -26,9 +26,8 @@ def index():
         .options(
             selectinload(InventoryBatch.medicine),
             selectinload(InventoryBatch.receipt_line)
-            .selectinload("goods_receipt")
-            .selectinload("purchase_order")
-            .selectinload("supplier"),
+            .selectinload(GoodsReceipt.purchase_order)
+            .selectinload(PurchaseOrder.supplier),
         )
         .order_by(InventoryBatch.expiry_date.asc(), InventoryBatch.id.asc())
     ).all()

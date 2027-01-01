@@ -1,4 +1,5 @@
 """Quarantine inspection and disposition screens."""
+from datetime import date
 from uuid import uuid4
 from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -31,7 +32,7 @@ def quarantine():
         .limit(100)
     ).all()
     return render_template(
-        "inventory/quarantine.html", batches=batches, inspections=inspections,
+        "inventory/quarantine.html", batches=batches, inspections=inspections, today=date.today(),
         idempotency_tokens={batch.id: uuid4().hex for batch in batches},
     )
 

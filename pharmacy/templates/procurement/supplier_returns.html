@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Supplier returns · Pharmacy Operations{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div><p class="eyebrow">PROCUREMENT</p><h1>Supplier returns</h1><p class="muted">Return rejected, damaged, recalled or otherwise unacceptable received stock to its original supplier.</p></div>
+  <div class="heading-actions"><a class="button button-secondary" href="{{ url_for('procurement.orders') }}">Purchase orders</a></div>
+</section>
+
+<section class="panel">
+  <div class="panel-heading"><div><h2>Return received stock</h2><p class="muted">The original supplier is derived from the goods receipt. Quantity is checked against the locked batch balance.</p></div></div>
+  {% if batches %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Medicine / batch</th><th>Original supplier</th><th>Status</th><th>Remaining</th><th>Return details</th></tr></thead>
+    <tbody>{% for batch in batches %}
+      <tr>
+        <td><strong>{{ batch.medicine.name }}</strong><small>{{ batch.batch_number }} · Exp {{ batch.expiry_date.strftime("%d %b %Y") }}</small></td>
+        <td>{{ batch.receipt_line.goods_receipt.purchase_order.supplier.name }}</td>
+        <td>{{ batch.status|title }}</td>
+        <td>{{ batch.quantity_remaining }} {{ batch.medicine.unit.code }}</td>
+        <td><form class="stack-form" method="post" action="{{ url_for('supplier_returns.create', batch_id=batch.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="idempotency_key" value="{{ tokens[batch.id] }}">
+          <label>Quantity to return<input type="number" name="quantity" min="0.001" max="{{ batch.quantity_remaining }}" step="0.001" required></label>
+          <label>Return reference<input type="text" name="return_reference" maxlength="80" placeholder="Supplier RMA / debit note (optional)"></label>
+          <label>Reason<textarea name="reason" rows="2" maxlength="255" required placeholder="Damaged, incorrect, recalled, quality issue..."></textarea></label>
+          <button class="button button-secondary" type="submit">Post supplier return</button>
+        </form></td>
+      </tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty-state">No received batches have remaining stock.</p>{% endif %}
+</section>
+
+<section class="panel" style="margin-top:20px">
+  <div class="panel-heading"><div><h2>Supplier-return history</h2><p class="muted">Latest 100 posted returns.</p></div></div>
+  {% if history %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Recorded</th><th>Medicine / batch</th><th>Supplier</th><th>Quantity</th><th>Reference</th><th>Reason</th><th>Processed by</th></tr></thead>
+    <tbody>{% for item in history %}
+      <tr><td>{{ item.created_at.strftime("%d %b %Y %H:%M") }}</td>
+      <td><strong>{{ item.inventory_batch.medicine.name }}</strong><small>{{ item.inventory_batch.batch_number }}</small></td>
+      <td>{{ item.supplier.name }}</td><td>{{ item.quantity }}</td>
+      <td>{{ item.return_reference or "—" }}</td><td>{{ item.reason }}</td><td>{{ item.processed_by.display_name }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty-state">No supplier returns recorded.</p>{% endif %}
+</section>
+{% endblock %}

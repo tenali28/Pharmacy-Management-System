@@ -33,6 +33,7 @@ def create_app(config_overrides=None):
     from .routes.recalls import bp as recalls_bp
     from .routes.procurement import bp as procurement_bp
     from .routes.staff import bp as staff_bp
+    from .routes.supplier_returns import bp as supplier_returns_bp
     from .services.bootstrap import register_cli
 
     app.register_blueprint(auth_bp)
@@ -42,6 +43,7 @@ def create_app(config_overrides=None):
     app.register_blueprint(recalls_bp)
     app.register_blueprint(procurement_bp)
     app.register_blueprint(staff_bp)
+    app.register_blueprint(supplier_returns_bp)
     register_cli(app)
 
     @app.get("/health/live")

@@ -170,6 +170,24 @@ def adjust_batch_quantity(
                 "Stock from a recalled batch cannot be restored through an adjustment."
             )
 
+        latest_inspection = db.session.scalar(
+            select(InventoryInspection)
+            .where(InventoryInspection.inventory_batch_id == batch.id)
+            .order_by(
+                InventoryInspection.created_at.desc(),
+                InventoryInspection.id.desc(),
+            )
+            .limit(1)
+        )
+        if (
+            latest_inspection is not None
+            and latest_inspection.decision in {"quarantined", "written_off"}
+        ):
+            raise InventoryOperationError(
+                "Stock from a quarantined or written-off batch cannot be restored "
+                "through an adjustment. An explicit inspection release is required."
+            )
+
     if batch.status in {"recalled", "quarantined", "expired"} and delta < 0:
         if movement_type not in {"write_off", "supplier_return"}:
             raise InventoryOperationError("Restricted stock requires write-off or supplier-return handling.")

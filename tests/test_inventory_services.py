@@ -258,7 +258,9 @@ def test_quarantine_inspection_write_off_records_movement_and_audit(app):
         db.session.commit()
 
         saved_batch = db.session.get(InventoryBatch, batch.id)
-        movement = InventoryMovement.query.filter_by(idempotency_key="inspect-writeoff-001:writeoff").one()
+        movement = InventoryMovement.query.filter_by(
+            idempotency_key="inspect-writeoff-001:writeoff"
+        ).one()
         assert inspection.decision == "written_off"
         assert saved_batch.quantity_remaining == Decimal("0.000")
         assert saved_batch.status == "depleted"
@@ -298,3 +300,49 @@ def test_quarantine_inspection_rejects_expired_release_and_non_quarantined_batch
                 reason="Batch is not quarantined", idempotency_key="inspect-not-quarantined-001",
             )
         db.session.rollback()
+
+
+def test_quarantine_write_off_cannot_be_restored_by_adjustment(app):
+    with app.app_context():
+        user, line = seed_receipt_line()
+        batch = receive_goods_receipt_line(
+            receipt_line_id=line.id,
+            created_by_id=user.id,
+            selling_price=Decimal("5.5000"),
+            idempotency_key="quarantine-restock-receipt",
+        )
+        quarantine_inventory_batch(
+            batch_id=batch.id,
+            quarantined_by_id=user.id,
+            reason="Supplier quality alert",
+            idempotency_key="quarantine-restock-event",
+        )
+        db.session.flush()
+
+        inspection = inspect_quarantined_batch(
+            batch_id=batch.id,
+            inspected_by_id=user.id,
+            decision="write_off",
+            reason="Damaged packaging confirmed",
+            idempotency_key="quarantine-restock-inspection",
+        )
+        db.session.commit()
+
+        assert inspection.decision == "written_off"
+        saved = db.session.get(InventoryBatch, batch.id)
+        assert saved.quantity_remaining == Decimal("0.000")
+        assert saved.status == "depleted"
+
+        with pytest.raises(InventoryOperationError):
+            adjust_batch_quantity(
+                batch_id=batch.id,
+                quantity_delta=Decimal("1.000"),
+                created_by_id=user.id,
+                reason="Attempt to restore written-off quarantine stock",
+                idempotency_key="quarantine-restock-attempt",
+            )
+        db.session.rollback()
+
+        saved = db.session.get(InventoryBatch, batch.id)
+        assert saved.quantity_remaining == Decimal("0.000")
+        assert saved.status == "depleted"

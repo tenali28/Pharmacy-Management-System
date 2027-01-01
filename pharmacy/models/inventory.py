@@ -116,11 +116,11 @@ class InventoryBatch(db.Model):
 
 
 class InventoryInspection(db.Model):
-    """Recorded disposition decision for a quarantined inventory batch."""
+    """Recorded quarantine and disposition decisions for an inventory batch."""
     __tablename__ = "inventory_inspections"
     __table_args__ = (
         db.CheckConstraint(
-            "decision IN ('released', 'written_off')",
+            "decision IN ('quarantined', 'released', 'written_off')",
             name="ck_inventory_inspections_decision",
         ),
         db.UniqueConstraint("idempotency_key", name="uq_inventory_inspections_idempotency_key"),

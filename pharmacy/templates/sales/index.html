@@ -1,0 +1,107 @@
+
+{% extends "base.html" %}
+
+{% block title %}Sales history &middot; Pharmacy Operations{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <p class="eyebrow">SALES / TRANSACTIONS</p>
+    <h1>Sales history</h1>
+    <p class="muted">The latest 100 posted transactions.</p>
+  </div>
+
+  {% if current_user.has_permission("sales.create") %}
+  <a class="button button-primary" href="{{ url_for('sales.checkout') }}">
+    New sale
+  </a>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-heading">
+    <div>
+      <h2>Transactions</h2>
+      <p class="muted">{{ sales|length }} transactions displayed</p>
+    </div>
+  </div>
+
+  {% if sales %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Sale</th>
+          <th>Date</th>
+          <th>Cashier</th>
+          <th>Items</th>
+          <th>Payment</th>
+          <th>Total</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+
+      <tbody>
+        {% for sale in sales %}
+        <tr>
+          <td>
+            <strong>{{ sale.sale_number }}</strong>
+            <small>{{ sale.currency_code }}</small>
+          </td>
+
+          <td>
+            {{ sale.sold_at.strftime("%d %b %Y %H:%M") if sale.sold_at else "&mdash;"|safe }}
+          </td>
+
+          <td>{{ sale.cashier.display_name }}</td>
+
+          <td>
+            {% for line in sale.lines %}
+              <div>
+                {{ line.medicine_name_snapshot }}
+                <small>
+                  {{ "%.3f"|format(line.quantity) }}
+                  &times; &#8377;{{ "%.4f"|format(line.unit_price) }}
+                </small>
+              </div>
+            {% endfor %}
+          </td>
+
+          <td>
+            {% for payment in sale.payments %}
+              <div>
+                {{ payment.payment_method|replace("_", " ")|title }}
+                <small>&#8377;{{ "%.2f"|format(payment.amount) }}</small>
+              </div>
+            {% endfor %}
+          </td>
+
+          <td>
+            <strong>&#8377;{{ "%.2f"|format(sale.total_amount) }}</strong>
+          </td>
+
+          <td>
+            <span class="status status-{{ sale.status }}">
+              {{ sale.status }}
+            </span>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% else %}
+  <div class="empty-state">
+    <h2>No sales recorded</h2>
+    <p>Completed checkout transactions will appear here.</p>
+
+    {% if current_user.has_permission("sales.create") %}
+    <a class="button button-primary" href="{{ url_for('sales.checkout') }}">
+      Start first sale
+    </a>
+    {% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

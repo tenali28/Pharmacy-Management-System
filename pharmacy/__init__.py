@@ -1,4 +1,4 @@
-"""Pharmacy Operations Platform application package."""
+﻿"""Pharmacy Operations Platform application package."""
 
 from flask import Flask, jsonify
 
@@ -9,17 +9,19 @@ from .extensions import csrf, db, login_manager, migrate
 def create_app(config_overrides=None):
     app = Flask(__name__)
     app.config.from_object(Config)
+
     if config_overrides:
         app.config.update(config_overrides)
 
     if not app.config.get("SECRET_KEY"):
         raise RuntimeError("Set FLASK_SECRET_KEY before starting the application.")
+
     if not app.config.get("SQLALCHEMY_DATABASE_URI"):
         app.config["SQLALCHEMY_DATABASE_URI"] = Config._database_uri()
 
     db.init_app(app)
-    # Avoid standalone index drops that can break MySQL foreign-key dependencies.
     migrate.init_app(app, db, compare_type=True, render_as_batch=False)
+
     csrf.init_app(app)
     login_manager.init_app(app)
     login_manager.login_view = "auth.login"
@@ -34,6 +36,7 @@ def create_app(config_overrides=None):
     from .routes.procurement import bp as procurement_bp
     from .routes.staff import bp as staff_bp
     from .routes.supplier_returns import bp as supplier_returns_bp
+    from .routes.sales import bp as sales_bp
     from .services.bootstrap import register_cli
 
     app.register_blueprint(auth_bp)
@@ -44,6 +47,8 @@ def create_app(config_overrides=None):
     app.register_blueprint(procurement_bp)
     app.register_blueprint(staff_bp)
     app.register_blueprint(supplier_returns_bp)
+    app.register_blueprint(sales_bp)
+
     register_cli(app)
 
     @app.get("/health/live")
@@ -53,11 +58,13 @@ def create_app(config_overrides=None):
     @app.get("/health/ready")
     def readiness():
         from sqlalchemy import text
+
         try:
             db.session.execute(text("SELECT 1"))
         except Exception:
             app.logger.exception("Database readiness check failed")
             return jsonify(status="unavailable"), 503
+
         return jsonify(status="ok"), 200
 
     return app

@@ -1,0 +1,471 @@
+
+{% extends "base.html" %}
+
+{% block title %}Point of sale &middot; Pharmacy Operations{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <p class="eyebrow">SALES / CHECKOUT</p>
+    <h1>Point of sale</h1>
+    <p class="muted">Build a basket, verify payment and post the transaction.</p>
+  </div>
+  <a class="button button-secondary" href="{{ url_for('sales.index') }}">
+    Sales history
+  </a>
+</section>
+
+<section class="content-grid">
+  <div class="panel">
+    <div class="panel-heading">
+      <div>
+        <h2>Add medicines</h2>
+        <p class="muted">Only active medicines with eligible, unexpired stock are shown.</p>
+      </div>
+    </div>
+
+    {% if products %}
+    <div class="stack-form">
+      <label>
+        Medicine
+        <select id="medicine-select">
+          <option value="">Select a medicine</option>
+          {% for product in products %}
+          <option value="{{ product.id }}">
+            {{ product.name }}
+            {% if product.strength %} &middot; {{ product.strength }}{% endif %}
+            &mdash; Stock: {{ product.available_quantity }} {{ product.unit }}
+          </option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <div class="form-row">
+        <label>
+          Quantity
+          <input
+            id="medicine-quantity"
+            type="number"
+            min="0.001"
+            step="0.001"
+            value="1.000"
+          >
+        </label>
+
+        <div style="display:flex;align-items:end">
+          <button
+            class="button button-secondary"
+            id="add-medicine"
+            type="button"
+            style="width:100%"
+          >
+            Add to basket
+          </button>
+        </div>
+      </div>
+    </div>
+    {% else %}
+    <div class="empty-state">
+      <h2>No eligible stock available</h2>
+      <p>Receive eligible inventory before starting a sale.</p>
+    </div>
+    {% endif %}
+
+    <div style="margin-top:28px">
+      <div class="panel-heading">
+        <div>
+          <h2>Basket</h2>
+          <p class="muted" id="basket-count">0 items</p>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Medicine</th>
+              <th>Quantity</th>
+              <th>Line total</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="basket-body">
+            <tr>
+              <td colspan="4" class="muted">Your basket is empty.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <section class="panel">
+    <div class="panel-heading">
+      <div>
+        <h2>Payment</h2>
+        <p class="muted">Currency: INR</p>
+      </div>
+    </div>
+
+    <form
+      method="post"
+      action="{{ url_for('sales.post_checkout') }}"
+      id="checkout-form"
+      class="stack-form"
+    >
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="sale_number" value="{{ sale_number }}">
+      <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+      <input type="hidden" name="items_json" id="items-json">
+
+      <div>
+        <p class="muted">Sale reference</p>
+        <strong>{{ sale_number }}</strong>
+      </div>
+
+      <label>
+        Payment method
+        <select name="payment_method" required>
+          <option value="cash">Cash</option>
+          <option value="upi">UPI</option>
+          <option value="card">Card</option>
+          <option value="bank_transfer">Bank transfer</option>
+          <option value="other">Other</option>
+        </select>
+      </label>
+
+      <label>
+        Payment reference (optional)
+        <input
+          name="payment_reference"
+          maxlength="100"
+          placeholder="Transaction or terminal reference"
+        >
+      </label>
+
+      <label>
+        Notes (optional)
+        <textarea name="notes" maxlength="500" rows="3"></textarea>
+      </label>
+
+      <div style="border-top:1px solid #edf1ef;padding-top:18px">
+        <div style="display:flex;justify-content:space-between;gap:12px">
+          <span class="muted">Estimated total</span>
+          <strong id="basket-total">&#8377;0.00</strong>
+        </div>
+      </div>
+
+      <label>
+        Captured payment amount (&#8377;)
+        <input
+          type="number"
+          name="payment_amount"
+          id="payment-amount"
+          min="0.01"
+          step="0.01"
+          value="0.00"
+          readonly
+          required
+        >
+      </label>
+
+      <div class="notice">
+        The server recalculates the final amount using the actual FEFO batch
+        allocations. The payment must match that amount exactly.
+      </div>
+
+      <button
+        class="button button-primary"
+        id="submit-sale"
+        type="submit"
+        disabled
+      >
+        Post sale
+      </button>
+
+      <p class="muted">
+        Posting deducts stock and records the sale, allocations and payment
+        together in one database transaction.
+      </p>
+    </form>
+  </section>
+</section>
+
+<script>
+(() => {
+  "use strict";
+
+  const products = {{ products|tojson }};
+  const productById = new Map(
+    products.map(product => [String(product.id), product])
+  );
+
+  // Basket quantities are stored as integer thousandths.
+  const basket = new Map();
+
+  const medicineSelect = document.getElementById("medicine-select");
+  const quantityInput = document.getElementById("medicine-quantity");
+  const addButton = document.getElementById("add-medicine");
+  const basketBody = document.getElementById("basket-body");
+  const basketCount = document.getElementById("basket-count");
+  const basketTotal = document.getElementById("basket-total");
+  const paymentAmount = document.getElementById("payment-amount");
+  const itemsJson = document.getElementById("items-json");
+  const submitButton = document.getElementById("submit-sale");
+  const checkoutForm = document.getElementById("checkout-form");
+
+  function parseScaledDecimal(value, scale) {
+    const text = String(value).trim();
+    const match = /^(\d+)(?:\.(\d+))?$/.exec(text);
+
+    if (!match) {
+      return null;
+    }
+
+    const decimals = match[2] || "";
+    const places = String(scale).length - 1;
+
+    if (decimals.length > places) {
+      if (/[1-9]/.test(decimals.slice(places))) {
+        return null;
+      }
+    }
+
+    const whole = BigInt(match[1]);
+    const fraction = (decimals.slice(0, places) + "0".repeat(places))
+      .slice(0, places);
+
+    return whole * BigInt(scale) + BigInt(fraction || "0");
+  }
+
+  function quantityToMilli(value) {
+    return parseScaledDecimal(value, 1000);
+  }
+
+  function priceToTenThousandths(value) {
+    return parseScaledDecimal(value, 10000);
+  }
+
+  function formatQuantity(milli) {
+    const whole = milli / 1000n;
+    const fraction = String(milli % 1000n).padStart(3, "0");
+    return whole.toString() + "." + fraction;
+  }
+
+  function formatMoney(paise) {
+    const whole = paise / 100n;
+    const fraction = String(paise % 100n).padStart(2, "0");
+    return "\u20B9" + whole.toString() + "." + fraction;
+  }
+
+  function lineTotal(product, requestedMilli) {
+    let remaining = requestedMilli;
+    let totalPaise = 0n;
+
+    for (const tier of product.price_tiers) {
+      if (remaining <= 0n) {
+        break;
+      }
+
+      const availableMilli = quantityToMilli(tier.quantity);
+      const priceUnits = priceToTenThousandths(tier.unit_price);
+
+      if (availableMilli === null || priceUnits === null) {
+        return null;
+      }
+
+      const allocatedMilli =
+        availableMilli < remaining ? availableMilli : remaining;
+
+      // Backend equivalent:
+      // (quantity * selling_price).quantize(0.01, ROUND_HALF_UP)
+      //
+      // Quantity scale: 1,000
+      // Price scale: 10,000
+      // Product scale: 10,000,000
+      // Convert to paise by dividing by 100,000, rounding half-up.
+      const numerator = allocatedMilli * priceUnits;
+      const batchPaise = (numerator + 50000n) / 100000n;
+
+      totalPaise += batchPaise;
+      remaining -= allocatedMilli;
+    }
+
+    if (remaining > 0n) {
+      return null;
+    }
+
+    return totalPaise;
+  }
+
+  function createCell(value) {
+    const cell = document.createElement("td");
+    cell.textContent = value;
+    return cell;
+  }
+
+  function renderBasket() {
+    basketBody.replaceChildren();
+
+    let totalPaise = 0n;
+    let valid = basket.size > 0;
+
+    if (basket.size === 0) {
+      const emptyRow = document.createElement("tr");
+      const emptyCell = createCell("Your basket is empty.");
+      emptyCell.colSpan = 4;
+      emptyCell.className = "muted";
+      emptyRow.appendChild(emptyCell);
+      basketBody.appendChild(emptyRow);
+    }
+
+    for (const [id, quantityMilli] of basket.entries()) {
+      const product = productById.get(String(id));
+
+      if (!product) {
+        valid = false;
+        continue;
+      }
+
+      const row = document.createElement("tr");
+
+      const itemCell = document.createElement("td");
+      const itemName = document.createElement("strong");
+      itemName.textContent = product.name;
+      itemCell.appendChild(itemName);
+
+      const quantityCell = document.createElement("td");
+      const quantityField = document.createElement("input");
+
+      quantityField.type = "number";
+      quantityField.min = "0.001";
+      quantityField.step = "0.001";
+      quantityField.value = formatQuantity(quantityMilli);
+      quantityField.setAttribute(
+        "aria-label",
+        "Quantity for " + product.name
+      );
+
+      quantityField.addEventListener("change", () => {
+        const nextMilli = quantityToMilli(quantityField.value);
+
+        if (nextMilli === null || nextMilli <= 0n) {
+          basket.delete(id);
+        } else {
+          basket.set(id, nextMilli);
+        }
+
+        renderBasket();
+      });
+
+      quantityCell.appendChild(quantityField);
+
+      const amount = lineTotal(product, quantityMilli);
+      const amountCell = createCell(
+        amount === null
+          ? "Insufficient stock"
+          : formatMoney(amount)
+      );
+
+      if (amount === null) {
+        valid = false;
+      } else {
+        totalPaise += amount;
+      }
+
+      const actionCell = document.createElement("td");
+      const removeButton = document.createElement("button");
+
+      removeButton.type = "button";
+      removeButton.className = "text-button";
+      removeButton.textContent = "Remove";
+
+      removeButton.addEventListener("click", () => {
+        basket.delete(id);
+        renderBasket();
+      });
+
+      actionCell.appendChild(removeButton);
+
+      row.append(
+        itemCell,
+        quantityCell,
+        amountCell,
+        actionCell
+      );
+
+      basketBody.appendChild(row);
+    }
+
+    basketCount.textContent =
+      basket.size + (basket.size === 1 ? " item" : " items");
+
+    basketTotal.textContent = formatMoney(totalPaise);
+    paymentAmount.value =
+      (totalPaise / 100n).toString() +
+      "." +
+      String(totalPaise % 100n).padStart(2, "0");
+
+    itemsJson.value = JSON.stringify(
+      Array.from(basket.entries()).map(([medicineId, quantityMilli]) => ({
+        medicine_id: Number(medicineId),
+        quantity: formatQuantity(quantityMilli)
+      }))
+    );
+
+    submitButton.disabled = !valid || totalPaise <= 0n;
+  }
+
+  addButton?.addEventListener("click", () => {
+    const id = medicineSelect.value;
+    const quantityMilli = quantityToMilli(quantityInput.value);
+
+    if (!id || quantityMilli === null || quantityMilli <= 0n) {
+      return;
+    }
+
+    const product = productById.get(id);
+
+    if (!product) {
+      return;
+    }
+
+    const nextQuantity =
+      (basket.get(id) || 0n) + quantityMilli;
+
+    if (lineTotal(product, nextQuantity) === null) {
+      window.alert("The requested quantity exceeds eligible stock.");
+      return;
+    }
+
+    basket.set(id, nextQuantity);
+    renderBasket();
+  });
+
+  checkoutForm.addEventListener("submit", event => {
+    if (basket.size === 0) {
+      event.preventDefault();
+      window.alert("Add at least one medicine before posting the sale.");
+      return;
+    }
+
+    for (const [id, quantityMilli] of basket.entries()) {
+      const product = productById.get(String(id));
+
+      if (!product || lineTotal(product, quantityMilli) === null) {
+        event.preventDefault();
+        window.alert(
+          "One or more basket quantities exceed eligible stock."
+        );
+        return;
+      }
+    }
+
+    submitButton.disabled = true;
+    submitButton.textContent = "Posting sale\u2026";
+  });
+
+  renderBasket();
+})();
+</script>
+{% endblock %}

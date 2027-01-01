@@ -1,7 +1,77 @@
-{% extends "base.html" %}
-{% block title %}Dashboard{% endblock %}
+﻿{% extends "base.html" %}
+
+{% block title %}Dashboard &middot; Pharmacy Operations{% endblock %}
+
 {% block content %}
-<h1>Pharmacy operations</h1>
-<p>Welcome, {{ current_user.display_name }}.</p>
-<p>Your staff account is signed in. Operational modules are being added behind permission checks.</p>
+<section class="page-heading">
+  <div>
+    <p class="eyebrow">OPERATIONS</p>
+    <h1>Pharmacy operations</h1>
+    <p class="muted">
+      Welcome, {{ current_user.display_name }}.
+    </p>
+  </div>
+</section>
+
+<div class="content-grid">
+  {% if current_user.has_permission("sales.create") %}
+  <section class="panel">
+    <p class="eyebrow">CHECKOUT</p>
+    <h2>Point of sale</h2>
+    <p class="muted">
+      Create a sale, allocate eligible inventory using FEFO and record payment.
+    </p>
+    <div style="margin-top:18px">
+      <a class="button button-primary" href="{{ url_for('sales.checkout') }}">
+        Open checkout
+      </a>
+    </div>
+  </section>
+  {% endif %}
+
+  {% if current_user.has_permission("sales.view") %}
+  <section class="panel">
+    <p class="eyebrow">TRANSACTIONS</p>
+    <h2>Sales history</h2>
+    <p class="muted">
+      Review posted transactions, cashier details and captured payments.
+    </p>
+    <div style="margin-top:18px">
+      <a class="button button-secondary" href="{{ url_for('sales.index') }}">
+        View sales
+      </a>
+    </div>
+  </section>
+  {% endif %}
+
+  {% if current_user.has_permission("catalog.view") %}
+  <section class="panel">
+    <p class="eyebrow">PRODUCTS</p>
+    <h2>Medicine catalog</h2>
+    <p class="muted">
+      Browse active medicines and catalog information.
+    </p>
+    <div style="margin-top:18px">
+      <a class="button button-secondary" href="{{ url_for('catalog.medicines') }}">
+        Open catalog
+      </a>
+    </div>
+  </section>
+  {% endif %}
+
+  {% if current_user.has_permission("inventory.inspect") %}
+  <section class="panel">
+    <p class="eyebrow">INVENTORY CONTROL</p>
+    <h2>Quarantine inspections</h2>
+    <p class="muted">
+      Review quarantined batches and record inspection decisions.
+    </p>
+    <div style="margin-top:18px">
+      <a class="button button-secondary" href="{{ url_for('inventory.quarantine') }}">
+        Open quarantine
+      </a>
+    </div>
+  </section>
+  {% endif %}
+</div>
 {% endblock %}

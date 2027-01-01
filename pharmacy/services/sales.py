@@ -1,3 +1,4 @@
+
 """Transactional point-of-sale operations.
 
 A sale, its line snapshots, FEFO stock movements, allocations, and payments
@@ -34,76 +35,130 @@ def _decimal(value, label):
         result = Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError):
         raise SaleOperationError(f"{label} must be a valid decimal.") from None
+
     if not result.is_finite():
         raise SaleOperationError(f"{label} must be finite.")
+
     return result
 
 
 def _money(value, label, *, allow_zero=True):
     amount = _decimal(value, label)
+
     if amount < 0 or (not allow_zero and amount == 0):
         qualifier = "non-negative" if allow_zero else "greater than zero"
         raise SaleOperationError(f"{label} must be {qualifier}.")
+
     return amount.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
 def _normalise_items(items):
     if not isinstance(items, (list, tuple)) or not items:
         raise SaleOperationError("A sale must contain at least one item.")
+
     normalised = []
     seen = set()
+
     for item in items:
         if not isinstance(item, dict):
             raise SaleOperationError("Each sale item must be an object.")
+
         try:
             medicine_id = int(item["medicine_id"])
         except (KeyError, TypeError, ValueError):
-            raise SaleOperationError("Each item requires a valid medicine_id.") from None
+            raise SaleOperationError(
+                "Each item requires a valid medicine_id."
+            ) from None
+
         if medicine_id <= 0 or medicine_id in seen:
-            raise SaleOperationError("Medicine IDs must be positive and unique per sale.")
+            raise SaleOperationError(
+                "Medicine IDs must be positive and unique per sale."
+            )
+
         seen.add(medicine_id)
+
         quantity = _decimal(item.get("quantity"), "Quantity")
+
         if quantity <= 0 or quantity.quantize(Decimal("0.001")) != quantity:
-            raise SaleOperationError("Quantity must be positive with at most three decimal places.")
-        normalised.append({"medicine_id": medicine_id, "quantity": quantity})
+            raise SaleOperationError(
+                "Quantity must be positive with at most three decimal places."
+            )
+
+        normalised.append({
+            "medicine_id": medicine_id,
+            "quantity": quantity,
+        })
+
     return sorted(normalised, key=lambda item: item["medicine_id"])
 
 
 def _normalise_payments(payments):
     if not isinstance(payments, (list, tuple)) or not payments:
         raise SaleOperationError("At least one payment is required.")
+
     result = []
+
     for payment in payments:
         if not isinstance(payment, dict):
             raise SaleOperationError("Each payment must be an object.")
+
         method = str(payment.get("payment_method", "")).strip().lower()
+
         if method not in ALLOWED_PAYMENT_METHODS:
             raise SaleOperationError("Unsupported payment method.")
-        amount = _money(payment.get("amount"), "Payment amount", allow_zero=False)
+
+        amount = _money(
+            payment.get("amount"),
+            "Payment amount",
+            allow_zero=False,
+        )
+
         reference = payment.get("payment_reference")
+
         if reference is not None:
             reference = str(reference).strip() or None
+
         result.append({
             "payment_method": method,
             "amount": amount,
             "payment_reference": reference,
         })
+
     return result
 
 
-def _same_request(existing, *, sale_number, cashier_id, items, payments, discount, tax):
+def _same_request(
+    existing,
+    *,
+    sale_number,
+    cashier_id,
+    items,
+    payments,
+    discount,
+    tax,
+    notes,
+):
     if (
         existing.sale_number != sale_number
         or existing.cashier_id != cashier_id
         or existing.discount_amount != discount
         or existing.tax_amount != tax
         or existing.status != "posted"
+        or existing.notes != notes
     ):
         return False
+
     stored_items = sorted(
-        ({"medicine_id": line.medicine_id, "quantity": line.quantity} for line in existing.lines),
+        (
+            {
+                "medicine_id": line.medicine_id,
+                "quantity": line.quantity,
+            }
+            for line in existing.lines
+        ),
         key=lambda item: item["medicine_id"],
     )
+
     stored_payments = sorted(
         (
             {
@@ -113,17 +168,23 @@ def _same_request(existing, *, sale_number, cashier_id, items, payments, discoun
             }
             for payment in existing.payments
         ),
-        key=lambda item: (item["payment_method"], item["amount"], item["payment_reference"] or ""),
+        key=lambda item: (
+            item["payment_method"],
+            item["amount"],
+            item["payment_reference"] or "",
+        ),
     )
-    return (
-        stored_items == items
-        and stored_payments == sorted(
-            payments,
-            key=lambda item: (
-                item["payment_method"], item["amount"], item["payment_reference"] or ""
-            ),
-        )
+
+    expected_payments = sorted(
+        payments,
+        key=lambda item: (
+            item["payment_method"],
+            item["amount"],
+            item["payment_reference"] or "",
+        ),
     )
+
+    return stored_items == items and stored_payments == expected_payments
 
 
 def create_sale(
@@ -142,45 +203,98 @@ def create_sale(
     The function does not commit. Any exception must cause the caller to roll
     back the surrounding SQLAlchemy transaction.
     """
-    sale_number = str(sale_number).strip() if sale_number is not None else ""
-    idempotency_key = str(idempotency_key).strip() if idempotency_key is not None else ""
+    sale_number = (
+        str(sale_number).strip()
+        if sale_number is not None
+        else ""
+    )
+    idempotency_key = (
+        str(idempotency_key).strip()
+        if idempotency_key is not None
+        else ""
+    )
+
     if not sale_number or len(sale_number) > 40:
-        raise SaleOperationError("A sale number of 1–40 characters is required.")
+        raise SaleOperationError(
+            "A sale number of 1-40 characters is required."
+        )
+
     if not idempotency_key or len(idempotency_key) > 50:
-        raise SaleOperationError("An idempotency key of 1–50 characters is required.")
+        raise SaleOperationError(
+            "An idempotency key of 1-50 characters is required."
+        )
 
     normalised_items = _normalise_items(items)
     normalised_payments = _normalise_payments(payments)
-    references = [payment["payment_reference"] for payment in normalised_payments if payment["payment_reference"]]
+
+    references = [
+        payment["payment_reference"]
+        for payment in normalised_payments
+        if payment["payment_reference"]
+    ]
+
     if len(references) != len(set(references)):
-        raise SaleOperationError("Payment references must be unique within a sale.")
+        raise SaleOperationError(
+            "Payment references must be unique within a sale."
+        )
+
     discount = _money(discount_amount, "Discount")
     tax = _money(tax_amount, "Tax")
+    normalised_notes = (
+        str(notes).strip()[:500] or None
+        if notes is not None
+        else None
+    )
 
     existing = db.session.scalar(
         select(Sale).where(Sale.idempotency_key == idempotency_key)
     )
+
     if existing is not None:
         if not _same_request(
-            existing, sale_number=sale_number, cashier_id=cashier_id, items=normalised_items,
-            payments=normalised_payments, discount=discount, tax=tax,
+            existing,
+            sale_number=sale_number,
+            cashier_id=cashier_id,
+            items=normalised_items,
+            payments=normalised_payments,
+            discount=discount,
+            tax=tax,
+            notes=normalised_notes,
         ):
-            raise IdempotencyConflict("This idempotency key belongs to a different sale request.")
+            raise IdempotencyConflict(
+                "This idempotency key belongs to a different sale request."
+            )
+
         return existing
 
     cashier = db.session.get(User, cashier_id)
+
     if cashier is None or not cashier.is_active:
         raise SaleOperationError("An active cashier account is required.")
 
-    medicine_ids = [item["medicine_id"] for item in normalised_items]
+    medicine_ids = [
+        item["medicine_id"]
+        for item in normalised_items
+    ]
+
     medicines = db.session.scalars(
         select(Medicine)
-        .where(Medicine.id.in_(medicine_ids), Medicine.is_active.is_(True))
+        .where(
+            Medicine.id.in_(medicine_ids),
+            Medicine.is_active.is_(True),
+        )
         .order_by(Medicine.id)
     ).all()
-    medicine_by_id = {medicine.id: medicine for medicine in medicines}
+
+    medicine_by_id = {
+        medicine.id: medicine
+        for medicine in medicines
+    }
+
     if len(medicine_by_id) != len(medicine_ids):
-        raise SaleOperationError("One or more medicines do not exist or are inactive.")
+        raise SaleOperationError(
+            "One or more medicines do not exist or are inactive."
+        )
 
     sale = Sale(
         sale_number=sale_number,
@@ -188,20 +302,21 @@ def create_sale(
         status="draft",
         cashier_id=cashier_id,
         currency_code="INR",
-        # Keep the draft row valid under database CHECK constraints before
-        # sale lines are allocated and the final subtotal is known.
         subtotal=discount,
         discount_amount=discount,
         tax_amount=tax,
         total_amount=tax,
-        notes=(str(notes).strip()[:500] or None) if notes is not None else None,
+        notes=normalised_notes,
     )
+
     db.session.add(sale)
     db.session.flush()
 
     subtotal = ZERO_MONEY
+
     for line_number, item in enumerate(normalised_items, start=1):
         medicine = medicine_by_id[item["medicine_id"]]
+
         line = SaleLine(
             sale_id=sale.id,
             line_number=line_number,
@@ -213,6 +328,7 @@ def create_sale(
             unit_cost=ZERO_MONEY,
             line_total=ZERO_MONEY,
         )
+
         db.session.add(line)
         db.session.flush()
 
@@ -227,63 +343,114 @@ def create_sale(
         line_revenue = ZERO_MONEY
         line_cost = ZERO_MONEY
         allocated_quantity = Decimal("0")
+
         for movement in movements:
             batch = movement.inventory_batch
             quantity = -movement.quantity_delta
-            line_revenue += (quantity * batch.selling_price).quantize(
-                CENT, rounding=ROUND_HALF_UP
+
+            line_revenue += (
+                quantity * batch.selling_price
+            ).quantize(
+                CENT,
+                rounding=ROUND_HALF_UP,
             )
-            line_cost += (quantity * batch.unit_cost).quantize(
-                CENT, rounding=ROUND_HALF_UP
+
+            line_cost += (
+                quantity * batch.unit_cost
+            ).quantize(
+                CENT,
+                rounding=ROUND_HALF_UP,
             )
+
             allocated_quantity += quantity
-            db.session.add(SaleLineAllocation(
-                sale_line_id=line.id,
-                inventory_batch_id=batch.id,
-                quantity=quantity,
-                unit_cost=batch.unit_cost,
-                unit_price=batch.selling_price,
-            ))
+
+            db.session.add(
+                SaleLineAllocation(
+                    sale_line_id=line.id,
+                    inventory_batch_id=batch.id,
+                    quantity=quantity,
+                    unit_cost=batch.unit_cost,
+                    unit_price=batch.selling_price,
+                )
+            )
 
         if allocated_quantity != item["quantity"]:
-            raise SaleOperationError("Stock allocation did not match the requested sale quantity.")
+            raise SaleOperationError(
+                "Stock allocation did not match the requested sale quantity."
+            )
 
         line.line_total = line_revenue
         line.unit_price = (
             line_revenue / item["quantity"]
-        ).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        ).quantize(
+            Decimal("0.0001"),
+            rounding=ROUND_HALF_UP,
+        )
         line.unit_cost = (
             line_cost / item["quantity"]
-        ).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        ).quantize(
+            Decimal("0.0001"),
+            rounding=ROUND_HALF_UP,
+        )
+
         subtotal += line_revenue
 
-    subtotal = subtotal.quantize(CENT, rounding=ROUND_HALF_UP)
+    subtotal = subtotal.quantize(
+        CENT,
+        rounding=ROUND_HALF_UP,
+    )
+
     if discount > subtotal:
-        raise SaleOperationError("Discount cannot exceed the sale subtotal.")
-    total = (subtotal - discount + tax).quantize(CENT, rounding=ROUND_HALF_UP)
+        raise SaleOperationError(
+            "Discount cannot exceed the sale subtotal."
+        )
+
+    total = (
+        subtotal - discount + tax
+    ).quantize(
+        CENT,
+        rounding=ROUND_HALF_UP,
+    )
+
     if total <= 0:
-        raise SaleOperationError("Sale total must be greater than zero.")
+        raise SaleOperationError(
+            "Sale total must be greater than zero."
+        )
 
     payment_total = sum(
-        (payment["amount"] for payment in normalised_payments), ZERO_MONEY
-    ).quantize(CENT, rounding=ROUND_HALF_UP)
+        (
+            payment["amount"]
+            for payment in normalised_payments
+        ),
+        ZERO_MONEY,
+    ).quantize(
+        CENT,
+        rounding=ROUND_HALF_UP,
+    )
+
     if payment_total != total:
-        raise SaleOperationError("Captured payments must exactly equal the sale total.")
+        raise SaleOperationError(
+            "Captured payments must exactly equal the sale total."
+        )
 
     for payment in normalised_payments:
-        db.session.add(Payment(
-            sale_id=sale.id,
-            payment_reference=payment["payment_reference"],
-            payment_method=payment["payment_method"],
-            status="captured",
-            amount=payment["amount"],
-            currency_code="INR",
-            received_by_id=cashier_id,
-        ))
+        db.session.add(
+            Payment(
+                sale_id=sale.id,
+                payment_reference=payment["payment_reference"],
+                payment_method=payment["payment_method"],
+                status="captured",
+                amount=payment["amount"],
+                currency_code="INR",
+                received_by_id=cashier_id,
+            )
+        )
 
     sale.subtotal = subtotal
     sale.total_amount = total
     sale.status = "posted"
     sale.sold_at = datetime.now(timezone.utc)
+
     db.session.flush()
+
     return sale

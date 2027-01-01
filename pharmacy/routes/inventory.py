@@ -1,0 +1,58 @@
+"""Quarantine inspection and disposition screens."""
+from uuid import uuid4
+from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
+from flask_login import current_user, login_required
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+from ..extensions import db
+from ..models import InventoryBatch, InventoryInspection
+from ..services.inventory import InventoryOperationError, inspect_quarantined_batch
+from .auth import permission_required
+
+bp = Blueprint("inventory", __name__, url_prefix="/inventory")
+
+@bp.get("/quarantine")
+@login_required
+@permission_required("inventory.inspect")
+def quarantine():
+    batches = db.session.scalars(
+        select(InventoryBatch)
+        .where(InventoryBatch.status == "quarantined")
+        .options(selectinload(InventoryBatch.medicine))
+        .order_by(InventoryBatch.expiry_date.asc(), InventoryBatch.id.asc())
+    ).all()
+    inspections = db.session.scalars(
+        select(InventoryInspection)
+        .options(
+            selectinload(InventoryInspection.inspected_by),
+            selectinload(InventoryInspection.inventory_batch).selectinload(InventoryBatch.medicine),
+        )
+        .order_by(InventoryInspection.created_at.desc(), InventoryInspection.id.desc())
+        .limit(100)
+    ).all()
+    return render_template(
+        "inventory/quarantine.html", batches=batches, inspections=inspections,
+        idempotency_tokens={batch.id: uuid4().hex for batch in batches},
+    )
+
+@bp.post("/quarantine/<int:batch_id>/inspect")
+@login_required
+@permission_required("inventory.inspect")
+def inspect_quarantine_batch(batch_id):
+    try:
+        inspect_quarantined_batch(
+            batch_id=batch_id, inspected_by_id=current_user.id,
+            decision=request.form.get("decision", ""),
+            reason=request.form.get("reason", ""),
+            idempotency_key=request.form.get("idempotency_key", ""),
+        )
+        db.session.commit()
+        flash("Quarantine inspection recorded successfully.", "success")
+    except InventoryOperationError as exc:
+        db.session.rollback()
+        flash(str(exc), "error")
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Could not process quarantine inspection")
+        flash("The quarantine inspection could not be completed. No changes were committed.", "error")
+    return redirect(url_for("inventory.quarantine"))

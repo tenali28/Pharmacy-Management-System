@@ -104,6 +104,27 @@ def test_inventory_batch_rejects_negative_balance(app):
         db.session.rollback()
 
 
+def test_inventory_batch_rejects_balance_above_received(app):
+    with app.app_context():
+        user, medicine, receipt_line = build_procurement_fixture()
+        batch = InventoryBatch(
+            medicine=medicine,
+            receipt_line=receipt_line,
+            batch_number=receipt_line.batch_number,
+            expiry_date=receipt_line.expiry_date,
+            quantity_received=Decimal("10.000"),
+            quantity_remaining=Decimal("10.001"),
+            unit_cost=Decimal("1.0000"),
+            selling_price=Decimal("2.0000"),
+        )
+        db.session.add(batch)
+
+        with pytest.raises(DBAPIError):
+            db.session.commit()
+
+        db.session.rollback()
+
+
 def test_inventory_movement_requires_nonzero_delta(app):
     with app.app_context():
         user, medicine, receipt_line = build_procurement_fixture()

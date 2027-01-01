@@ -11,7 +11,13 @@ from decimal import Decimal, InvalidOperation
 from sqlalchemy import select
 
 from ..extensions import db
-from ..models import GoodsReceiptLine, InventoryBatch, InventoryInspection, InventoryMovement
+from ..models import (
+    GoodsReceiptLine,
+    InventoryBatch,
+    InventoryInspection,
+    InventoryMovement,
+    InventoryRecall,
+)
 from .audit import record_audit_event
 
 
@@ -152,6 +158,18 @@ def adjust_batch_quantity(
     ).scalar_one_or_none()
     if batch is None:
         raise InventoryOperationError("Inventory batch does not exist.")
+
+    if delta > 0:
+        prior_recall_id = db.session.scalar(
+            select(InventoryRecall.id)
+            .where(InventoryRecall.inventory_batch_id == batch.id)
+            .limit(1)
+        )
+        if prior_recall_id is not None:
+            raise InventoryOperationError(
+                "Stock from a recalled batch cannot be restored through an adjustment."
+            )
+
     if batch.status in {"recalled", "quarantined", "expired"} and delta < 0:
         if movement_type not in {"write_off", "supplier_return"}:
             raise InventoryOperationError("Restricted stock requires write-off or supplier-return handling.")

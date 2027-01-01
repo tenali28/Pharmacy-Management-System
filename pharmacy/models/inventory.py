@@ -93,6 +93,10 @@ class InventoryBatch(db.Model):
     __table_args__ = (
         db.CheckConstraint("quantity_received > 0", name="ck_inventory_batches_received_positive"),
         db.CheckConstraint("quantity_remaining >= 0", name="ck_inventory_batches_remaining_nonnegative"),
+        db.CheckConstraint(
+            "quantity_remaining <= quantity_received",
+            name="ck_inventory_batches_remaining_lte_received",
+        ),
         db.CheckConstraint("unit_cost >= 0", name="ck_inventory_batches_cost_nonnegative"),
         db.CheckConstraint("selling_price >= 0", name="ck_inventory_batches_price_nonnegative"),
         db.CheckConstraint("status IN ('available', 'quarantined', 'recalled', 'depleted', 'expired')", name="ck_inventory_batches_status"),

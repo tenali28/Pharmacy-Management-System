@@ -9,7 +9,11 @@ from pharmacy.models import (
     InventoryRecall, Medicine, Permission, PurchaseOrder, PurchaseOrderLine,
     Role, Supplier, UnitOfMeasure, User,
 )
-from pharmacy.services.inventory import IdempotencyConflict, InventoryOperationError, adjust_batch_quantity
+from pharmacy.services.inventory import (
+    IdempotencyConflict,
+    InventoryOperationError,
+    adjust_batch_quantity,
+)
 from pharmacy.services.recalls import recall_inventory_batch
 
 
@@ -137,6 +141,44 @@ def test_positive_adjustment_cannot_restore_recalled_batch_to_available(app):
         saved = db.session.get(InventoryBatch, batch.id)
         assert saved.status == "recalled"
         assert saved.quantity_remaining == Decimal("10.000")
+
+
+def test_recalled_batch_cannot_be_restocked_after_full_write_off(app):
+    with app.app_context():
+        user, batch = seed_batch()
+
+        recall_inventory_batch(
+            batch_id=batch.id,
+            recalled_by_id=user.id,
+            reason="Manufacturer recall notice",
+            idempotency_key="recall-writeoff-sequence-1",
+        )
+        db.session.flush()
+
+        adjust_batch_quantity(
+            batch_id=batch.id,
+            quantity_delta=Decimal("-9.000"),
+            created_by_id=user.id,
+            reason="Write off recalled stock",
+            idempotency_key="recall-writeoff-sequence-1-writeoff",
+            movement_type="write_off",
+        )
+        db.session.flush()
+
+        saved = db.session.get(InventoryBatch, batch.id)
+        assert saved.quantity_remaining == Decimal("0.000")
+        assert saved.status == "depleted"
+
+        with pytest.raises(InventoryOperationError):
+            adjust_batch_quantity(
+                batch_id=batch.id,
+                quantity_delta=Decimal("1.000"),
+                created_by_id=user.id,
+                reason="Attempt to restore recalled stock",
+                idempotency_key="recall-writeoff-sequence-1-restock",
+            )
+
+        db.session.rollback()
 
 
 def test_recall_route_requires_login_permission_and_records_history(client, app):

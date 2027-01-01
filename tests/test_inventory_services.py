@@ -11,7 +11,8 @@ from pharmacy.models import (
 )
 from pharmacy.services.inventory import (
     IdempotencyConflict, InventoryOperationError,
-    adjust_batch_quantity, inspect_quarantined_batch, receive_goods_receipt_line,
+    adjust_batch_quantity, inspect_quarantined_batch,
+    quarantine_inventory_batch, receive_goods_receipt_line,
 )
 
 
@@ -147,24 +148,80 @@ def test_quantity_precision_is_rejected_instead_of_silently_rounded(app):
         assert batch.quantity_remaining == Decimal("25.000")
 
 
+def test_quarantine_service_moves_available_batch_and_is_idempotent(app):
+    with app.app_context():
+        user, line = seed_receipt_line()
+        batch = receive_goods_receipt_line(
+            receipt_line_id=line.id, created_by_id=user.id,
+            selling_price=Decimal("5.5000"), idempotency_key="quarantine-receipt-1",
+        )
+        event = quarantine_inventory_batch(
+            batch_id=batch.id, quarantined_by_id=user.id,
+            reason="Supplier quality alert", idempotency_key="quarantine-event-1",
+        )
+        db.session.commit()
+
+        assert event.decision == "quarantined"
+        assert db.session.get(InventoryBatch, batch.id).status == "quarantined"
+        assert AuditEvent.query.filter_by(
+            action="inventory.quarantine.created", entity_id=batch.id
+        ).count() == 1
+
+        replay = quarantine_inventory_batch(
+            batch_id=batch.id, quarantined_by_id=user.id,
+            reason="Supplier quality alert", idempotency_key="quarantine-event-1",
+        )
+        assert replay.id == event.id
+        assert InventoryInspection.query.filter_by(
+            idempotency_key="quarantine-event-1"
+        ).count() == 1
+
+
+def test_quarantine_service_rejects_non_available_and_conflicting_replay(app):
+    with app.app_context():
+        user, line = seed_receipt_line()
+        batch = receive_goods_receipt_line(
+            receipt_line_id=line.id, created_by_id=user.id,
+            selling_price=Decimal("5.5000"), idempotency_key="quarantine-receipt-2",
+        )
+        batch.status = "recalled"
+        db.session.commit()
+
+        with pytest.raises(InventoryOperationError, match="Only available"):
+            quarantine_inventory_batch(
+                batch_id=batch.id, quarantined_by_id=user.id,
+                reason="Recall", idempotency_key="quarantine-recalled-1",
+            )
+        db.session.rollback()
+
+        batch.status = "available"
+        db.session.commit()
+        quarantine_inventory_batch(
+            batch_id=batch.id, quarantined_by_id=user.id,
+            reason="Packaging issue", idempotency_key="quarantine-key-conflict",
+        )
+        db.session.commit()
+        with pytest.raises(IdempotencyConflict):
+            quarantine_inventory_batch(
+                batch_id=batch.id, quarantined_by_id=user.id,
+                reason="Different reason", idempotency_key="quarantine-key-conflict",
+            )
+        db.session.rollback()
+
+
 def test_quarantine_inspection_releases_eligible_batch_and_is_idempotent(app):
     with app.app_context():
         user, line = seed_receipt_line()
         batch = receive_goods_receipt_line(
-            receipt_line_id=line.id,
-            created_by_id=user.id,
-            selling_price=Decimal("5.5000"),
-            idempotency_key="inspect-release-receipt",
+            receipt_line_id=line.id, created_by_id=user.id,
+            selling_price=Decimal("5.5000"), idempotency_key="inspect-release-receipt",
         )
         batch.status = "quarantined"
         db.session.commit()
 
         inspection = inspect_quarantined_batch(
-            batch_id=batch.id,
-            inspected_by_id=user.id,
-            decision="release",
-            reason="Packaging and batch details verified",
-            idempotency_key="inspect-release-001",
+            batch_id=batch.id, inspected_by_id=user.id, decision="release",
+            reason="Packaging and batch details verified", idempotency_key="inspect-release-001",
         )
         db.session.commit()
 
@@ -174,16 +231,12 @@ def test_quarantine_inspection_releases_eligible_batch_and_is_idempotent(app):
             idempotency_key="inspect-release-001"
         ).count() == 1
         assert AuditEvent.query.filter_by(
-            action="inventory.quarantine.released",
-            entity_id=batch.id,
+            action="inventory.quarantine.released", entity_id=batch.id
         ).count() == 1
 
         replay = inspect_quarantined_batch(
-            batch_id=batch.id,
-            inspected_by_id=user.id,
-            decision="release",
-            reason="Packaging and batch details verified",
-            idempotency_key="inspect-release-001",
+            batch_id=batch.id, inspected_by_id=user.id, decision="release",
+            reason="Packaging and batch details verified", idempotency_key="inspect-release-001",
         )
         assert replay.id == inspection.id
 
@@ -192,27 +245,20 @@ def test_quarantine_inspection_write_off_records_movement_and_audit(app):
     with app.app_context():
         user, line = seed_receipt_line()
         batch = receive_goods_receipt_line(
-            receipt_line_id=line.id,
-            created_by_id=user.id,
-            selling_price=Decimal("5.5000"),
-            idempotency_key="inspect-writeoff-receipt",
+            receipt_line_id=line.id, created_by_id=user.id,
+            selling_price=Decimal("5.5000"), idempotency_key="inspect-writeoff-receipt",
         )
         batch.status = "quarantined"
         db.session.commit()
 
         inspection = inspect_quarantined_batch(
-            batch_id=batch.id,
-            inspected_by_id=user.id,
-            decision="write_off",
-            reason="Seal damaged and contents unsuitable for sale",
-            idempotency_key="inspect-writeoff-001",
+            batch_id=batch.id, inspected_by_id=user.id, decision="write_off",
+            reason="Seal damaged and contents unsuitable for sale", idempotency_key="inspect-writeoff-001",
         )
         db.session.commit()
 
         saved_batch = db.session.get(InventoryBatch, batch.id)
-        movement = InventoryMovement.query.filter_by(
-            idempotency_key="inspect-writeoff-001:writeoff"
-        ).one()
+        movement = InventoryMovement.query.filter_by(idempotency_key="inspect-writeoff-001:writeoff").one()
         assert inspection.decision == "written_off"
         assert saved_batch.quantity_remaining == Decimal("0.000")
         assert saved_batch.status == "depleted"
@@ -220,8 +266,7 @@ def test_quarantine_inspection_write_off_records_movement_and_audit(app):
         assert movement.quantity_delta == Decimal("-25.000")
         assert movement.quantity_after == Decimal("0.000")
         assert AuditEvent.query.filter_by(
-            action="inventory.quarantine.written_off",
-            entity_id=batch.id,
+            action="inventory.quarantine.written_off", entity_id=batch.id
         ).count() == 1
 
 
@@ -229,10 +274,8 @@ def test_quarantine_inspection_rejects_expired_release_and_non_quarantined_batch
     with app.app_context():
         user, line = seed_receipt_line()
         batch = receive_goods_receipt_line(
-            receipt_line_id=line.id,
-            created_by_id=user.id,
-            selling_price=Decimal("5.5000"),
-            idempotency_key="inspect-expired-receipt",
+            receipt_line_id=line.id, created_by_id=user.id,
+            selling_price=Decimal("5.5000"), idempotency_key="inspect-expired-receipt",
         )
         batch.status = "quarantined"
         batch.expiry_date = date.today() - timedelta(days=1)
@@ -240,11 +283,8 @@ def test_quarantine_inspection_rejects_expired_release_and_non_quarantined_batch
 
         with pytest.raises(InventoryOperationError, match="Expired stock"):
             inspect_quarantined_batch(
-                batch_id=batch.id,
-                inspected_by_id=user.id,
-                decision="release",
-                reason="Attempt to release expired stock",
-                idempotency_key="inspect-expired-001",
+                batch_id=batch.id, inspected_by_id=user.id, decision="release",
+                reason="Attempt to release expired stock", idempotency_key="inspect-expired-001",
             )
         db.session.rollback()
         assert batch.status == "quarantined"
@@ -254,10 +294,7 @@ def test_quarantine_inspection_rejects_expired_release_and_non_quarantined_batch
         db.session.commit()
         with pytest.raises(InventoryOperationError, match="Only quarantined"):
             inspect_quarantined_batch(
-                batch_id=batch.id,
-                inspected_by_id=user.id,
-                decision="release",
-                reason="Batch is not quarantined",
-                idempotency_key="inspect-not-quarantined-001",
+                batch_id=batch.id, inspected_by_id=user.id, decision="release",
+                reason="Batch is not quarantined", idempotency_key="inspect-not-quarantined-001",
             )
         db.session.rollback()

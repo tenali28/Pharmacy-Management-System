@@ -29,6 +29,7 @@ def create_app(config_overrides=None):
     from .routes.auth import bp as auth_bp
     from .routes.catalog import bp as catalog_bp
     from .routes.dashboard import bp as dashboard_bp
+    from .routes.inventory import bp as inventory_bp
     from .routes.procurement import bp as procurement_bp
     from .routes.staff import bp as staff_bp
     from .services.bootstrap import register_cli
@@ -36,6 +37,7 @@ def create_app(config_overrides=None):
     app.register_blueprint(auth_bp)
     app.register_blueprint(catalog_bp)
     app.register_blueprint(dashboard_bp)
+    app.register_blueprint(inventory_bp)
     app.register_blueprint(procurement_bp)
     app.register_blueprint(staff_bp)
     register_cli(app)

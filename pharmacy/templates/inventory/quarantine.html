@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Quarantine · Pharmacy Operations{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div><p class="eyebrow">INVENTORY CONTROL</p><h1>Quarantine inspection</h1><p class="muted">Review restricted batches and record a documented release or write-off decision.</p></div>
+</section>
+<section class="panel">
+  <div class="panel-heading"><div><h2>Quarantined batches</h2><p class="muted">{{ batches|length }} batch records awaiting disposition</p></div></div>
+  {% if batches %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Medicine / batch</th><th>Expiry</th><th>Remaining</th><th>Inspection decision</th></tr></thead>
+    <tbody>{% for batch in batches %}
+      <tr>
+        <td><strong>{{ batch.medicine.name }}</strong><small>Batch {{ batch.batch_number }}</small></td>
+        <td>{{ batch.expiry_date.strftime("%d %b %Y") }}</td>
+        <td>{{ batch.quantity_remaining }} {{ batch.medicine.unit.code }}</td>
+        <td>
+          <form class="stack-form" method="post" action="{{ url_for('inventory.inspect_quarantine_batch', batch_id=batch.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="idempotency_key" value="{{ idempotency_tokens[batch.id] }}">
+            <label>Decision<select name="decision" required>
+              <option value="">Choose decision</option>
+              <option value="release" {% if batch.expiry_date < today %}disabled{% endif %}>Release to available stock</option>
+              <option value="write_off">Write off remaining stock</option>
+            </select></label>
+            <label>Inspection reason<textarea name="reason" rows="2" maxlength="255" required placeholder="Record inspection findings and rationale"></textarea></label>
+            <button class="button button-primary" type="submit">Record decision</button>
+            {% if batch.expiry_date < today %}<small>Expired batches cannot be released.</small>{% endif %}
+          </form>
+        </td>
+      </tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}<div class="empty-state"><h2>No quarantined batches</h2><p>There are currently no batches awaiting quarantine inspection.</p></div>{% endif %}
+</section>
+<section class="panel" style="margin-top:20px">
+  <div class="panel-heading"><div><h2>Recent inspection history</h2><p class="muted">Latest 100 recorded decisions</p></div></div>
+  {% if inspections %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Recorded</th><th>Medicine / batch</th><th>Decision</th><th>Reason</th><th>Inspected by</th></tr></thead>
+    <tbody>{% for item in inspections %}
+      <tr>
+        <td>{{ item.created_at.strftime("%d %b %Y %H:%M") }}</td>
+        <td><strong>{{ item.inventory_batch.medicine.name }}</strong><small>Batch {{ item.inventory_batch.batch_number }}</small></td>
+        <td><span class="status status-{{ 'active' if item.decision == 'released' else 'inactive' }}">{{ item.decision.replace("_", " ")|title }}</span></td>
+        <td style="white-space:normal;min-width:180px">{{ item.reason }}</td>
+        <td>{{ item.inspected_by.display_name }}</td>
+      </tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty-state">No quarantine inspections have been recorded.</p>{% endif %}
+</section>
+{% endblock %}

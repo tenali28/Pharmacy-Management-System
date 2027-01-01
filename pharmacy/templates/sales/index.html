@@ -38,6 +38,7 @@
           <th>Payment</th>
           <th>Total</th>
           <th>Status</th>
+          <th>Receipt</th>
         </tr>
       </thead>
 
@@ -84,6 +85,16 @@
             <span class="status status-{{ sale.status }}">
               {{ sale.status }}
             </span>
+          </td>
+
+          <td>
+            <a
+              class="button button-secondary"
+              href="{{ url_for('sales.receipt', sale_id=sale.id) }}"
+              aria-label="View receipt for {{ sale.sale_number }}"
+            >
+              View receipt
+            </a>
           </td>
         </tr>
         {% endfor %}

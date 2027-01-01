@@ -1,0 +1,344 @@
+
+{% extends "base.html" %}
+
+{% block title %}Receipt {{ sale.sale_number }} &middot; Pharmacy Operations{% endblock %}
+
+{% block content %}
+<section class="page-heading no-print">
+  <div>
+    <p class="eyebrow">SALES / RECEIPT</p>
+    <h1>Sale receipt</h1>
+    <p class="muted">Read-only transaction record.</p>
+  </div>
+
+  <div class="heading-actions">
+    <a class="button button-secondary" href="{{ url_for('sales.index') }}">
+      Sales history
+    </a>
+    <button class="button button-primary" type="button" onclick="window.print()">
+      Print receipt
+    </button>
+  </div>
+</section>
+
+<section class="receipt panel">
+  <header class="receipt-header">
+    <div>
+      <div class="receipt-brand-mark">+</div>
+      <h1>Pharmacy Operations</h1>
+      <p class="muted">Sales receipt</p>
+    </div>
+
+    <div class="receipt-status">
+      <span class="status status-{{ sale.status }}">{{ sale.status }}</span>
+      <p class="muted">Original transaction record</p>
+    </div>
+  </header>
+
+  <div class="receipt-meta">
+    <div>
+      <span>Receipt number</span>
+      <strong>{{ sale.sale_number }}</strong>
+    </div>
+    <div>
+      <span>Date and time</span>
+      <strong>
+        {{ sale.sold_at.strftime("%d %b %Y, %H:%M") if sale.sold_at else sale.created_at.strftime("%d %b %Y, %H:%M") }}
+      </strong>
+    </div>
+    <div>
+      <span>Cashier</span>
+      <strong>{{ sale.cashier.display_name }}</strong>
+    </div>
+    <div>
+      <span>Currency</span>
+      <strong>{{ sale.currency_code }}</strong>
+    </div>
+  </div>
+
+  <div class="receipt-section">
+    <h2>Items purchased</h2>
+
+    <div class="table-wrap">
+      <table class="receipt-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Medicine</th>
+            <th>Quantity</th>
+            <th>Unit price</th>
+            <th class="numeric">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for line in sale.lines|sort(attribute="line_number") %}
+          <tr>
+            <td>{{ line.line_number }}</td>
+            <td>
+              <strong>{{ line.medicine_name_snapshot }}</strong>
+              {% if line.sku_snapshot %}
+              <small>SKU: {{ line.sku_snapshot }}</small>
+              {% endif %}
+            </td>
+            <td>{{ "%.3f"|format(line.quantity) }}</td>
+            <td>&#8377;{{ "%.4f"|format(line.unit_price) }}</td>
+            <td class="numeric">&#8377;{{ "%.2f"|format(line.line_total) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="receipt-totals">
+    <div>
+      <span>Subtotal</span>
+      <strong>&#8377;{{ "%.2f"|format(sale.subtotal) }}</strong>
+    </div>
+    <div>
+      <span>Discount</span>
+      <strong>- &#8377;{{ "%.2f"|format(sale.discount_amount) }}</strong>
+    </div>
+    <div>
+      <span>Tax</span>
+      <strong>&#8377;{{ "%.2f"|format(sale.tax_amount) }}</strong>
+    </div>
+    <div class="receipt-grand-total">
+      <span>Total paid</span>
+      <strong>&#8377;{{ "%.2f"|format(sale.total_amount) }}</strong>
+    </div>
+  </div>
+
+  <div class="receipt-section">
+    <h2>Payment details</h2>
+    <div class="table-wrap">
+      <table class="receipt-table">
+        <thead>
+          <tr>
+            <th>Method</th>
+            <th>Reference</th>
+            <th>Status</th>
+            <th class="numeric">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for payment in sale.payments %}
+          <tr>
+            <td>{{ payment.payment_method|replace("_", " ")|title }}</td>
+            <td>{{ payment.payment_reference or "—" }}</td>
+            <td>{{ payment.status|replace("_", " ")|title }}</td>
+            <td class="numeric">&#8377;{{ "%.2f"|format(payment.amount) }}</td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="4" class="muted">No payment records.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% if sale.notes %}
+  <div class="receipt-notes">
+    <h2>Notes</h2>
+    <p>{{ sale.notes }}</p>
+  </div>
+  {% endif %}
+
+  <footer class="receipt-footer">
+    <strong>Thank you for your purchase.</strong>
+    <p class="muted">Please retain this receipt for your records.</p>
+    <small>Receipt generated from the pharmacy transaction record.</small>
+  </footer>
+</section>
+
+<style>
+  .receipt {
+    max-width: 850px;
+    margin: 0 auto;
+    padding: 36px;
+  }
+
+  .receipt-header {
+    display: flex;
+    justify-content: space-between;
+    gap: 20px;
+    padding-bottom: 25px;
+    border-bottom: 2px solid #203b35;
+  }
+
+  .receipt-brand-mark {
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    background: #e3f5ee;
+    color: #087e70;
+    font-size: 26px;
+    font-weight: 800;
+  }
+
+  .receipt-header h1 {
+    margin: 12px 0 4px;
+    font-size: 23px;
+  }
+
+  .receipt-status {
+    text-align: right;
+  }
+
+  .receipt-status p {
+    margin-top: 9px;
+  }
+
+  .receipt-meta {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    padding: 24px 0;
+    border-bottom: 1px solid #e1eae7;
+  }
+
+  .receipt-meta div,
+  .receipt-totals div {
+    display: grid;
+    gap: 5px;
+  }
+
+  .receipt-meta span,
+  .receipt-totals span {
+    color: #71817d;
+    font-size: 12px;
+  }
+
+  .receipt-meta strong {
+    font-size: 13px;
+  }
+
+  .receipt-section {
+    margin-top: 28px;
+  }
+
+  .receipt-section h2,
+  .receipt-notes h2 {
+    margin: 0 0 13px;
+    font-size: 16px;
+  }
+
+  .receipt-table th,
+  .receipt-table td {
+    white-space: normal;
+  }
+
+  .receipt-table .numeric {
+    text-align: right;
+  }
+
+  .receipt-totals {
+    width: min(100%, 340px);
+    margin: 25px 0 0 auto;
+    display: grid;
+    gap: 12px;
+  }
+
+  .receipt-totals div {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .receipt-grand-total {
+    border-top: 2px solid #203b35;
+    padding-top: 14px;
+    font-size: 18px;
+  }
+
+  .receipt-notes {
+    margin-top: 28px;
+    padding: 15px;
+    border-radius: 9px;
+    background: #f7faf9;
+  }
+
+  .receipt-notes p {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+  }
+
+  .receipt-footer {
+    margin-top: 40px;
+    padding-top: 20px;
+    border-top: 1px dashed #bdcbc6;
+    text-align: center;
+  }
+
+  .receipt-footer p {
+    margin: 7px 0;
+  }
+
+  .receipt-footer small {
+    color: #83918d;
+    font-size: 10px;
+  }
+
+  @media (max-width: 560px) {
+    .receipt {
+      padding: 18px;
+    }
+
+    .receipt-meta {
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+  }
+
+  @media print {
+    @page {
+      size: A4;
+      margin: 14mm;
+    }
+
+    body {
+      background: #fff !important;
+      min-width: 0;
+    }
+
+    .topbar,
+    .no-print,
+    .flash-list {
+      display: none !important;
+    }
+
+    main {
+      max-width: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .receipt {
+      max-width: none;
+      border: 0;
+      border-radius: 0;
+      box-shadow: none;
+      padding: 0;
+    }
+
+    .receipt-table th {
+      background: #f1f4f3 !important;
+      print-color-adjust: exact;
+      -webkit-print-color-adjust: exact;
+    }
+
+    .receipt-section,
+    .receipt-totals,
+    .receipt-meta,
+    .receipt-notes {
+      break-inside: avoid;
+    }
+  }
+</style>
+{% endblock %}

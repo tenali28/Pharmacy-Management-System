@@ -1,4 +1,5 @@
-"""Point-of-sale checkout and sales history routes."""
+
+"""Point-of-sale checkout, sales history and receipt routes."""
 
 import json
 from datetime import date
@@ -7,6 +8,7 @@ from uuid import uuid4
 
 from flask import (
     Blueprint,
+    abort,
     current_app,
     flash,
     redirect,
@@ -19,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from ..extensions import db
-from ..models import InventoryBatch, Medicine, Sale
+from ..models import InventoryBatch, Medicine, Sale, SaleLine
 from ..services.audit import record_audit_event
 from ..services.inventory import InventoryOperationError
 from ..services.sales import SaleOperationError, create_sale
@@ -193,4 +195,29 @@ def index():
     return render_template(
         "sales/index.html",
         sales=sales,
+    )
+
+
+@bp.get("/<int:sale_id>")
+@login_required
+@permission_required("sales.view")
+def receipt(sale_id):
+    """Display a read-only receipt for one recorded sale."""
+
+    sale = db.session.scalar(
+        select(Sale)
+        .where(Sale.id == sale_id)
+        .options(
+            selectinload(Sale.cashier),
+            selectinload(Sale.lines).selectinload(SaleLine.allocations),
+            selectinload(Sale.payments),
+        )
+    )
+
+    if sale is None:
+        abort(404)
+
+    return render_template(
+        "sales/receipt.html",
+        sale=sale,
     )

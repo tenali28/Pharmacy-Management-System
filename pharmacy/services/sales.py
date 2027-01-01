@@ -1,8 +1,8 @@
+﻿"""Transactional point-of-sale operations.
 
-"""Transactional point-of-sale operations.
-
-A sale, its line snapshots, FEFO stock movements, allocations, and payments
-must be committed or rolled back together. The caller owns the transaction.
+A sale, its customer association, line snapshots, FEFO stock movements,
+allocations, and payments must be committed or rolled back together.
+The caller owns the transaction.
 """
 
 from datetime import datetime, timezone
@@ -12,10 +12,18 @@ from sqlalchemy import select
 
 from ..extensions import db
 from ..models import (
-    Medicine, Payment, Sale, SaleLine, SaleLineAllocation, User,
+    Customer,
+    Medicine,
+    Payment,
+    Sale,
+    SaleLine,
+    SaleLineAllocation,
+    User,
 )
 from .inventory import (
-    IdempotencyConflict, InventoryOperationError, consume_fefo_stock,
+    IdempotencyConflict,
+    InventoryOperationError,
+    consume_fefo_stock,
 )
 
 
@@ -34,7 +42,9 @@ def _decimal(value, label):
     try:
         result = Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError):
-        raise SaleOperationError(f"{label} must be a valid decimal.") from None
+        raise SaleOperationError(
+            f"{label} must be a valid decimal."
+        ) from None
 
     if not result.is_finite():
         raise SaleOperationError(f"{label} must be finite.")
@@ -50,6 +60,24 @@ def _money(value, label, *, allow_zero=True):
         raise SaleOperationError(f"{label} must be {qualifier}.")
 
     return amount.quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def _normalise_customer_id(customer_id):
+    """Validate the optional customer identifier's basic representation."""
+    if customer_id is None or customer_id == "":
+        return None
+
+    try:
+        normalised = int(customer_id)
+    except (TypeError, ValueError):
+        raise SaleOperationError(
+            "Select a valid customer."
+        ) from None
+
+    if normalised <= 0:
+        raise SaleOperationError("Select a valid customer.")
+
+    return normalised
 
 
 def _normalise_items(items):
@@ -132,6 +160,7 @@ def _same_request(
     *,
     sale_number,
     cashier_id,
+    customer_id,
     items,
     payments,
     discount,
@@ -141,6 +170,7 @@ def _same_request(
     if (
         existing.sale_number != sale_number
         or existing.cashier_id != cashier_id
+        or existing.customer_id != customer_id
         or existing.discount_amount != discount
         or existing.tax_amount != tax
         or existing.status != "posted"
@@ -194,11 +224,15 @@ def create_sale(
     items,
     payments,
     idempotency_key,
+    customer_id=None,
     discount_amount=ZERO_MONEY,
     tax_amount=ZERO_MONEY,
     notes=None,
 ):
     """Post a fully paid multi-item sale using FEFO stock allocation.
+
+    Customer association is optional. A new sale may only be associated
+    with an active customer.
 
     The function does not commit. Any exception must cause the caller to roll
     back the surrounding SQLAlchemy transaction.
@@ -224,6 +258,7 @@ def create_sale(
             "An idempotency key of 1-50 characters is required."
         )
 
+    normalised_customer_id = _normalise_customer_id(customer_id)
     normalised_items = _normalise_items(items)
     normalised_payments = _normalise_payments(payments)
 
@@ -255,6 +290,7 @@ def create_sale(
             existing,
             sale_number=sale_number,
             cashier_id=cashier_id,
+            customer_id=normalised_customer_id,
             items=normalised_items,
             payments=normalised_payments,
             discount=discount,
@@ -271,6 +307,21 @@ def create_sale(
 
     if cashier is None or not cashier.is_active:
         raise SaleOperationError("An active cashier account is required.")
+
+    # Validate a customer only for a new transaction. An exact retry of an
+    # already-posted sale remains valid if the customer was later deactivated.
+    if normalised_customer_id is not None:
+        customer = db.session.scalar(
+            select(Customer).where(
+                Customer.id == normalised_customer_id,
+                Customer.is_active.is_(True),
+            )
+        )
+
+        if customer is None:
+            raise SaleOperationError(
+                "The selected customer does not exist or is inactive."
+            )
 
     medicine_ids = [
         item["medicine_id"]
@@ -301,6 +352,7 @@ def create_sale(
         idempotency_key=idempotency_key,
         status="draft",
         cashier_id=cashier_id,
+        customer_id=normalised_customer_id,
         currency_code="INR",
         subtotal=discount,
         discount_amount=discount,

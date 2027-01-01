@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+
+{% block title %}{{ customer.full_name }} &middot; Pharmacy Operations{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <p class="eyebrow">CUSTOMER / {{ customer.customer_code }}</p>
+    <h1>{{ customer.full_name }}</h1>
+    <p class="muted">
+      <span class="status status-{{ 'active' if customer.is_active else 'inactive' }}">
+        {{ "Active" if customer.is_active else "Inactive" }}
+      </span>
+      &nbsp; Customer record and purchase history
+    </p>
+  </div>
+  <div class="heading-actions">
+    <a class="button button-secondary" href="{{ url_for('customers.index') }}">Back</a>
+    {% if current_user.has_permission("customers.manage") and customer.is_active %}
+    <a class="button button-primary" href="{{ url_for('customers.edit', customer_id=customer.id) }}">Edit customer</a>
+    {% endif %}
+  </div>
+</section>
+
+<section class="content-grid">
+  <div class="panel">
+    <div class="panel-heading">
+      <div>
+        <h2>Purchase history</h2>
+        <p class="muted">Sales linked to this customer. Walk-in sales are not included.</p>
+      </div>
+    </div>
+
+    {% if sales %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Sale</th><th>Date</th><th>Cashier</th><th>Total</th><th>Receipt</th></tr>
+        </thead>
+        <tbody>
+          {% for sale in sales %}
+          <tr>
+            <td><strong>{{ sale.sale_number }}</strong><small>{{ sale.status|title }}</small></td>
+            <td>{{ sale.sold_at.strftime("%d %b %Y %H:%M") if sale.sold_at else sale.created_at.strftime("%d %b %Y %H:%M") }}</td>
+            <td>{{ sale.cashier.display_name }}</td>
+            <td><strong>&#8377;{{ "%.2f"|format(sale.total_amount) }}</strong></td>
+            <td><a class="button button-secondary" href="{{ url_for('sales.receipt', sale_id=sale.id) }}">Receipt</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty-state">
+      <h2>No linked purchases</h2>
+      <p>Sales linked to this customer will appear here.</p>
+    </div>
+    {% endif %}
+
+    <div class="form-actions" style="justify-content:space-between;margin-top:18px">
+      {% if page > 1 %}
+      <a class="button button-secondary" href="{{ url_for('customers.detail', customer_id=customer.id, page=page-1) }}">Previous</a>
+      {% else %}<span></span>{% endif %}
+      {% if has_next %}
+      <a class="button button-secondary" href="{{ url_for('customers.detail', customer_id=customer.id, page=page+1) }}">Next</a>
+      {% endif %}
+    </div>
+  </div>
+
+  <aside class="panel">
+    <h2>Contact details</h2>
+    <p><strong>Phone</strong><br>{{ customer.phone or "Not provided" }}</p>
+    <p><strong>Email</strong><br>{{ customer.email or "Not provided" }}</p>
+    <p><strong>Address</strong><br>
+      {{ customer.address_line or "" }}
+      {% if customer.city %}<br>{{ customer.city }}{% endif %}
+      {% if customer.state_region %}, {{ customer.state_region }}{% endif %}
+      {% if customer.postal_code %}<br>{{ customer.postal_code }}{% endif %}
+      {% if not customer.address_line and not customer.city and not customer.state_region and not customer.postal_code %}Not provided{% endif %}
+    </p>
+    {% if customer.notes %}
+    <p><strong>Notes</strong><br>{{ customer.notes }}</p>
+    {% endif %}
+    <p class="muted">Created {{ customer.created_at.strftime("%d %b %Y") }}</p>
+
+    {% if current_user.has_permission("customers.manage") and customer.is_active %}
+    <form method="post" action="{{ url_for('customers.deactivate', customer_id=customer.id) }}" onsubmit="return confirm('Deactivate this customer? Their purchase history will be preserved.');">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="button button-secondary" type="submit">Deactivate customer</button>
+    </form>
+    {% endif %}
+  </aside>
+</section>
+{% endblock %}

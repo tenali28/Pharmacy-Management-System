@@ -1,4 +1,3 @@
-
 {% extends "base.html" %}
 
 {% block title %}Point of sale &middot; Pharmacy Operations{% endblock %}
@@ -122,6 +121,18 @@
         <p class="muted">Sale reference</p>
         <strong>{{ sale_number }}</strong>
       </div>
+
+      <label>
+        Customer (optional)
+        <select name="customer_id">
+          <option value="">Walk-in customer</option>
+          {% for customer in customers %}
+          <option value="{{ customer.id }}">
+            {{ customer.customer_code }} &mdash; {{ customer.full_name }}{% if customer.phone %} ({{ customer.phone }}){% endif %}
+          </option>
+          {% endfor %}
+        </select>
+      </label>
 
       <label>
         Payment method

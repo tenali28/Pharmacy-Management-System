@@ -30,6 +30,7 @@ def create_app(config_overrides=None):
     from . import models  # noqa: F401
     from .routes.auth import bp as auth_bp
     from .routes.catalog import bp as catalog_bp
+    from .routes.customers import bp as customers_bp
     from .routes.dashboard import bp as dashboard_bp
     from .routes.inventory import bp as inventory_bp
     from .routes.recalls import bp as recalls_bp
@@ -41,6 +42,7 @@ def create_app(config_overrides=None):
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(catalog_bp)
+    app.register_blueprint(customers_bp)
     app.register_blueprint(dashboard_bp)
     app.register_blueprint(inventory_bp)
     app.register_blueprint(recalls_bp)

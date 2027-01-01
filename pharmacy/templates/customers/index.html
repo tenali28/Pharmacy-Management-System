@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+
+{% block title %}Customers &middot; Pharmacy Operations{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <p class="eyebrow">CUSTOMER MANAGEMENT</p>
+    <h1>Customers</h1>
+    <p class="muted">Search customer records and review their purchase history.</p>
+  </div>
+  {% if current_user.has_permission("customers.manage") %}
+  <a class="button button-primary" href="{{ url_for('customers.create') }}">Add customer</a>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <form method="get" class="stack-form" style="grid-template-columns:minmax(0,1fr) auto;margin-bottom:20px">
+    <label>
+      Search customers
+      <input type="search" name="q" value="{{ query }}" placeholder="Name, customer code, phone or email">
+    </label>
+    <button class="button button-primary" type="submit">Search</button>
+  </form>
+
+  <div class="panel-heading">
+    <div>
+      <h2>Customer directory</h2>
+      <p class="muted">{{ customers|length }} customers displayed</p>
+    </div>
+  </div>
+
+  {% if customers %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Customer</th>
+          <th>Phone</th>
+          <th>Email</th>
+          <th>Status</th>
+          <th>Record</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for customer in customers %}
+        <tr>
+          <td>
+            <strong>{{ customer.full_name }}</strong>
+            <small>{{ customer.customer_code }}</small>
+          </td>
+          <td>{{ customer.phone or "Not provided" }}</td>
+          <td>{{ customer.email or "Not provided" }}</td>
+          <td>
+            <span class="status status-{{ 'active' if customer.is_active else 'inactive' }}">
+              {{ "Active" if customer.is_active else "Inactive" }}
+            </span>
+          </td>
+          <td>
+            <a class="button button-secondary" href="{{ url_for('customers.detail', customer_id=customer.id) }}">View</a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <h2>No customers found</h2>
+    <p>Try another search or create a customer record.</p>
+    {% if current_user.has_permission("customers.manage") %}
+    <a class="button button-primary" href="{{ url_for('customers.create') }}">Add customer</a>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <div class="form-actions" style="justify-content:space-between;margin-top:18px">
+    {% if page > 1 %}
+    <a class="button button-secondary" href="{{ url_for('customers.index', q=query, page=page-1) }}">Previous</a>
+    {% else %}<span></span>{% endif %}
+    {% if has_next %}
+    <a class="button button-secondary" href="{{ url_for('customers.index', q=query, page=page+1) }}">Next</a>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

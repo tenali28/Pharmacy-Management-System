@@ -1,5 +1,4 @@
-
-"""Point-of-sale checkout, sales history and receipt routes."""
+﻿"""Point-of-sale checkout, sales history and receipt routes."""
 
 import json
 from datetime import date
@@ -21,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from ..extensions import db
-from ..models import InventoryBatch, Medicine, Sale, SaleLine
+from ..models import Customer, InventoryBatch, Medicine, Sale, SaleLine
 from ..services.audit import record_audit_event
 from ..services.inventory import InventoryOperationError
 from ..services.sales import SaleOperationError, create_sale
@@ -92,15 +91,26 @@ def _checkout_products():
     return products
 
 
+def _active_checkout_customers():
+    """Return active customers in a predictable order for the POS selector."""
+    return db.session.scalars(
+        select(Customer)
+        .where(Customer.is_active.is_(True))
+        .order_by(Customer.full_name.asc(), Customer.id.asc())
+    ).all()
+
+
 @bp.get("/checkout")
 @login_required
 @permission_required("sales.create")
 def checkout():
     products = _checkout_products()
+    customers = _active_checkout_customers()
 
     return render_template(
         "sales/checkout.html",
         products=products,
+        customers=customers,
         sale_number=f"POS-{uuid4().hex[:20].upper()}",
         idempotency_key=uuid4().hex,
     )
@@ -112,6 +122,7 @@ def checkout():
 def post_checkout():
     sale_number = request.form.get("sale_number", "").strip()
     idempotency_key = request.form.get("idempotency_key", "").strip()
+    customer_id = request.form.get("customer_id") or None
 
     try:
         items = json.loads(request.form.get("items_json", ""))
@@ -134,6 +145,7 @@ def post_checkout():
         sale = create_sale(
             sale_number=sale_number,
             cashier_id=current_user.id,
+            customer_id=customer_id,
             items=items,
             payments=[payment],
             idempotency_key=idempotency_key,
@@ -185,6 +197,7 @@ def index():
         select(Sale)
         .options(
             selectinload(Sale.cashier),
+            selectinload(Sale.customer),
             selectinload(Sale.lines),
             selectinload(Sale.payments),
         )
@@ -209,6 +222,7 @@ def receipt(sale_id):
         .where(Sale.id == sale_id)
         .options(
             selectinload(Sale.cashier),
+            selectinload(Sale.customer),
             selectinload(Sale.lines).selectinload(SaleLine.allocations),
             selectinload(Sale.payments),
         )

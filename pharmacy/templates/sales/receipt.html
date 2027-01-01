@@ -51,6 +51,17 @@
       <strong>{{ sale.cashier.display_name }}</strong>
     </div>
     <div>
+      <span>Customer</span>
+      {% if sale.customer %}
+      <strong>{{ sale.customer.full_name }}</strong>
+      <small>
+        {{ sale.customer.customer_code }}{% if sale.customer.phone %} &middot; {{ sale.customer.phone }}{% endif %}
+      </small>
+      {% else %}
+      <strong>Walk-in customer</strong>
+      {% endif %}
+    </div>
+    <div>
       <span>Currency</span>
       <strong>{{ sale.currency_code }}</strong>
     </div>

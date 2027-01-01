@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+
+{% block title %}{{ form_title }} &middot; Pharmacy Operations{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <p class="eyebrow">CUSTOMER MANAGEMENT</p>
+    <h1>{{ form_title }}</h1>
+    <p class="muted">Customer contact details and optional notes.</p>
+  </div>
+  <a class="button button-secondary" href="{{ url_for('customers.index') }}">Back to customers</a>
+</section>
+
+<section class="panel">
+  <form method="post" class="stack-form wide-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    <label>
+      Full name *
+      <input name="full_name" maxlength="180" required value="{{ request.form.get('full_name', customer.full_name if customer else '') }}">
+    </label>
+
+    <div class="form-row">
+      <label>
+        Phone
+        <input name="phone" maxlength="30" value="{{ request.form.get('phone', customer.phone if customer else '') }}">
+      </label>
+      <label>
+        Email
+        <input type="email" name="email" maxlength="254" value="{{ request.form.get('email', customer.email if customer else '') }}">
+      </label>
+    </div>
+
+    <label>
+      Address
+      <input name="address_line" maxlength="255" value="{{ request.form.get('address_line', customer.address_line if customer else '') }}">
+    </label>
+
+    <div class="form-row">
+      <label>
+        City
+        <input name="city" maxlength="100" value="{{ request.form.get('city', customer.city if customer else '') }}">
+      </label>
+      <label>
+        State / region
+        <input name="state_region" maxlength="100" value="{{ request.form.get('state_region', customer.state_region if customer else '') }}">
+      </label>
+    </div>
+
+    <label>
+      Postal code
+      <input name="postal_code" maxlength="20" value="{{ request.form.get('postal_code', customer.postal_code if customer else '') }}">
+    </label>
+
+    <label>
+      Notes
+      <textarea name="notes" rows="4" maxlength="5000">{{ request.form.get('notes', customer.notes if customer else '') }}</textarea>
+    </label>
+
+    <div class="form-actions">
+      <a class="button button-secondary" href="{{ url_for('customers.index') }}">Cancel</a>
+      <button class="button button-primary" type="submit">Save customer</button>
+    </div>
+  </form>
+</section>
+{% endblock %}

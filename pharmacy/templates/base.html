@@ -32,6 +32,7 @@
         {% if current_user.has_permission("catalog.view") %}<a href="{{ url_for('catalog.medicines') }}">Medicines</a>{% endif %}
         {% if current_user.has_permission("catalog.manage") %}<a href="{{ url_for('procurement.suppliers') }}">Suppliers</a>{% endif %}
         {% if current_user.has_permission("procurement.manage") %}<a href="{{ url_for('procurement.orders') }}">Purchase orders</a>{% endif %}
+        {% if current_user.has_permission("inventory.inspect") %}<a href="{{ url_for('inventory.quarantine') }}">Quarantine</a>{% endif %}
         {% if current_user.has_permission("staff.manage") %}<a href="{{ url_for('staff.index') }}">Staff</a>{% endif %}
       </nav>
       <div class="user-area"><span class="user-name">{{ current_user.display_name }}</span><form method="post" action="{{ url_for('auth.logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="text-button" style="color:#d4e6e1" type="submit">Sign out</button></form></div>

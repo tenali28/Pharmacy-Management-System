@@ -8,6 +8,7 @@ from .sales import (
     SaleLineAllocation,
 )
 from .recalls import InventoryRecall
+from .supplier_returns import SupplierReturn
 from .inventory import (
     GoodsReceipt,
     GoodsReceiptLine,
@@ -20,6 +21,6 @@ from .inventory import (
 
 __all__ = [
     "AuditEvent", "Category", "CustomerReturn", "CustomerReturnLine", "GoodsReceipt", "GoodsReceiptLine", "InventoryBatch",
-    "InventoryInspection", "InventoryMovement", "InventoryRecall", "Medicine", "Payment", "Permission", "PurchaseOrder",
+    "InventoryInspection", "InventoryMovement", "InventoryRecall", "SupplierReturn", "Medicine", "Payment", "Permission", "PurchaseOrder",
     "PurchaseOrderLine", "Refund", "Role", "Sale", "SaleLine", "SaleLineAllocation", "Supplier", "UnitOfMeasure", "User",
 ]

@@ -3,8 +3,9 @@ from decimal import Decimal
 
 from pharmacy.extensions import db
 from pharmacy.models import (
-    Category, InventoryBatch, InventoryInspection, Medicine, Permission, Role,
-    UnitOfMeasure, User,
+    Category, GoodsReceipt, GoodsReceiptLine, InventoryBatch,
+    InventoryInspection, Medicine, Permission, PurchaseOrder,
+    PurchaseOrderLine, Role, Supplier, UnitOfMeasure, User,
 )
 
 
@@ -20,19 +21,52 @@ def seed_quarantine_user(*, permission=True):
     # A role only grants permissions to users when it is assigned through
     # the user_roles relationship.
     user.roles = [role]
+    supplier = Supplier(supplier_code="QROUTE-SUP", name="Quarantine Route Supplier")
     category = Category(name="Quarantine Route Category")
     unit = UnitOfMeasure(code="QROUTE", label="Unit")
-    db.session.add_all([user, role, category, unit])
+    db.session.add_all([user, role, supplier, category, unit])
     db.session.flush()
+
     medicine = Medicine(
         name="Quarantine Route Medicine", category=category, unit=unit,
         selling_price=Decimal("4.0000"),
     )
     db.session.add(medicine)
     db.session.flush()
+
+    order = PurchaseOrder(
+        order_number="QROUTE-PO-1", supplier=supplier,
+        status="received", created_by_id=user.id,
+    )
+    db.session.add(order)
+    db.session.flush()
+
+    order_line = PurchaseOrderLine(
+        purchase_order=order, line_number=1, medicine=medicine,
+        quantity_ordered=Decimal("8.000"), unit_cost=Decimal("2.0000"),
+    )
+    db.session.add(order_line)
+    db.session.flush()
+
+    receipt = GoodsReceipt(
+        receipt_number="QROUTE-GR-1", purchase_order=order,
+        received_by_id=user.id,
+    )
+    db.session.add(receipt)
+    db.session.flush()
+
+    receipt_line = GoodsReceiptLine(
+        goods_receipt=receipt, purchase_order_line=order_line,
+        line_number=1, batch_number="QROUTE-BATCH",
+        expiry_date=date.today() + timedelta(days=90),
+        quantity_received=Decimal("8.000"), unit_cost=Decimal("2.0000"),
+    )
+    db.session.add(receipt_line)
+    db.session.flush()
+
     batch = InventoryBatch(
-        medicine_id=medicine.id, goods_receipt_line_id=9001,
-        batch_number="QROUTE-BATCH", expiry_date=date.today() + timedelta(days=90),
+        medicine_id=medicine.id, goods_receipt_line_id=receipt_line.id,
+        batch_number="QROUTE-BATCH", expiry_date=receipt_line.expiry_date,
         quantity_received=Decimal("8.000"), quantity_remaining=Decimal("8.000"),
         unit_cost=Decimal("2.0000"), selling_price=Decimal("4.0000"),
         status="quarantined",

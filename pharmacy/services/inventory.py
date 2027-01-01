@@ -2,7 +2,7 @@
 
 Callers own the surrounding transaction and must commit or roll back. Every
 successful stock balance change appends a corresponding movement in the same
-transaction. These functions deliberately never commit on the caller's behalf.
+database transaction. These functions deliberately never commit on the caller's behalf.
 """
 
 from datetime import date
@@ -153,8 +153,6 @@ def adjust_batch_quantity(
     if batch is None:
         raise InventoryOperationError("Inventory batch does not exist.")
     if batch.status in {"recalled", "quarantined", "expired"} and delta < 0:
-        # Reducing restricted stock is permitted only as a documented write-off
-        # or supplier return; an ordinary adjustment is not.
         if movement_type not in {"write_off", "supplier_return"}:
             raise InventoryOperationError("Restricted stock requires write-off or supplier-return handling.")
 
@@ -263,13 +261,72 @@ def consume_fefo_stock(
     return movements
 
 
+def quarantine_inventory_batch(
+    *, batch_id, quarantined_by_id, reason, idempotency_key
+):
+    """Move an available batch into quarantine and record the decision atomically."""
+    reason = str(reason or "").strip()
+    key = str(idempotency_key or "").strip()
+    if not reason or len(reason) > 255:
+        raise InventoryOperationError("A quarantine reason of 1–255 characters is required.")
+    if not key or len(key) > 80:
+        raise InventoryOperationError("A quarantine idempotency key of 1–80 characters is required.")
+
+    existing = db.session.scalar(
+        select(InventoryInspection).where(InventoryInspection.idempotency_key == key)
+    )
+    if existing is not None:
+        if (
+            existing.inventory_batch_id != batch_id
+            or existing.inspected_by_id != quarantined_by_id
+            or existing.decision != "quarantined"
+            or existing.reason != reason
+        ):
+            raise IdempotencyConflict("Quarantine idempotency key was reused for a different request.")
+        return existing
+
+    batch = db.session.execute(
+        select(InventoryBatch)
+        .where(InventoryBatch.id == batch_id)
+        .with_for_update()
+    ).scalar_one_or_none()
+    if batch is None:
+        raise InventoryOperationError("Inventory batch does not exist.")
+    if batch.status != "available":
+        raise InventoryOperationError("Only available batches can be moved into quarantine.")
+    if batch.quantity_remaining <= 0:
+        raise InventoryOperationError("A batch with no remaining stock cannot be quarantined.")
+    if batch.expiry_date < date.today():
+        raise InventoryOperationError("Expired batches cannot be moved into quarantine.")
+
+    event = InventoryInspection(
+        inventory_batch_id=batch.id,
+        decision="quarantined",
+        reason=reason,
+        idempotency_key=key,
+        inspected_by_id=quarantined_by_id,
+    )
+    batch.status = "quarantined"
+    db.session.add(event)
+    db.session.flush()
+    record_audit_event(
+        actor_id=quarantined_by_id,
+        action="inventory.quarantine.created",
+        entity_type="inventory_batch",
+        entity_id=batch.id,
+        reason=reason,
+        details={"inspection_id": event.id, "quantity_remaining": str(batch.quantity_remaining)},
+    )
+    db.session.flush()
+    return event
+
+
 def inspect_quarantined_batch(
     *, batch_id, inspected_by_id, decision, reason, idempotency_key
 ):
     """Record a quarantine decision and release or write off the batch.
 
-    Decisions are limited to release or write_off. The caller owns the
-    transaction and must commit or roll back.
+    The caller owns the transaction and must commit or roll back.
     """
     decision = str(decision or "").strip().lower()
     reason = str(reason or "").strip()

@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Batch recalls · Pharmacy Operations{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div>
+    <p class="eyebrow">INVENTORY SAFETY</p>
+    <h1>Batch recalls</h1>
+    <p class="muted">Recall affected stock immediately from sale eligibility and preserve the reason and responsible user.</p>
+    <p><a href="{{ url_for('inventory.quarantine') }}">Quarantine and inspection</a></p>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-heading"><div><h2>Recall a batch</h2><p class="muted">Available and quarantined batches with remaining stock can be recalled. Recall does not change physical quantity.</p></div></div>
+  {% if eligible_batches %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Medicine / batch</th><th>Current state</th><th>Expiry</th><th>Remaining</th><th>Recall reason</th></tr></thead>
+    <tbody>{% for batch in eligible_batches %}
+      <tr>
+        <td><strong>{{ batch.medicine.name }}</strong><small>Batch {{ batch.batch_number }}</small></td>
+        <td>{{ batch.status|title }}</td>
+        <td>{{ batch.expiry_date.strftime("%d %b %Y") }}</td>
+        <td>{{ batch.quantity_remaining }} {{ batch.medicine.unit.code }}</td>
+        <td><form class="stack-form" method="post" action="{{ url_for('recalls.create', batch_id=batch.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="idempotency_key" value="{{ tokens[batch.id] }}">
+          <label>Reason<textarea name="reason" rows="2" maxlength="255" required placeholder="Supplier recall notice, regulator alert, or batch safety concern"></textarea></label>
+          <button class="button button-secondary" type="submit">Recall batch</button>
+        </form></td>
+      </tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty-state">No eligible batches with remaining stock.</p>{% endif %}
+</section>
+
+<section class="panel" style="margin-top:20px">
+  <div class="panel-heading"><div><h2>Recall history</h2><p class="muted">Latest 100 recorded recall events. Recall events are retained for audit.</p></div></div>
+  {% if recalls %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Recorded</th><th>Medicine / batch</th><th>Reason</th><th>Recorded by</th></tr></thead>
+    <tbody>{% for item in recalls %}
+      <tr><td>{{ item.created_at.strftime("%d %b %Y %H:%M") }}</td>
+      <td><strong>{{ item.inventory_batch.medicine.name }}</strong><small>Batch {{ item.inventory_batch.batch_number }}</small></td>
+      <td>{{ item.reason }}</td><td>{{ item.recalled_by.display_name }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty-state">No recall events recorded.</p>{% endif %}
+</section>
+{% endblock %}

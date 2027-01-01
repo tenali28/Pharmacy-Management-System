@@ -62,6 +62,19 @@ def process_supplier_return(
     ).scalar_one_or_none()
     if batch is None:
         raise InventoryOperationError("Inventory batch does not exist.")
+    existing = db.session.scalar(
+        select(SupplierReturn).where(SupplierReturn.idempotency_key == key)
+    )
+    if existing is not None:
+        if (
+            existing.inventory_batch_id != batch_id
+            or existing.processed_by_id != processed_by_id
+            or existing.quantity != amount
+            or existing.reason != reason
+            or existing.return_reference != reference
+        ):
+            raise IdempotencyConflict("Supplier-return idempotency key was reused for a different request.")
+        return existing
     supplier_id = batch.receipt_line.goods_receipt.purchase_order.supplier_id
     if batch.quantity_remaining < amount:
         raise InventoryOperationError("Supplier-return quantity exceeds the batch's remaining stock.")

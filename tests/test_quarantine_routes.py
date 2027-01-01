@@ -9,7 +9,7 @@ from pharmacy.models import (
 )
 
 
-def seed_quarantine_user(*, permission=True):
+def seed_quarantine_user(*, permission=True, batch_status="quarantined"):
     user = User(username="quarantine.route", display_name="Quarantine Reviewer")
     user.set_password("quarantine-route-password")
     role = Role(code="quarantine_route_role", name="Quarantine Route Role")
@@ -18,8 +18,6 @@ def seed_quarantine_user(*, permission=True):
         if permission else
         [Permission(code="catalog.view", description="View catalog")]
     )
-    # A role only grants permissions to users when it is assigned through
-    # the user_roles relationship.
     user.roles = [role]
     supplier = Supplier(supplier_code="QROUTE-SUP", name="Quarantine Route Supplier")
     category = Category(name="Quarantine Route Category")
@@ -40,21 +38,18 @@ def seed_quarantine_user(*, permission=True):
     )
     db.session.add(order)
     db.session.flush()
-
     order_line = PurchaseOrderLine(
         purchase_order=order, line_number=1, medicine=medicine,
         quantity_ordered=Decimal("8.000"), unit_cost=Decimal("2.0000"),
     )
     db.session.add(order_line)
     db.session.flush()
-
     receipt = GoodsReceipt(
         receipt_number="QROUTE-GR-1", purchase_order=order,
         received_by_id=user.id,
     )
     db.session.add(receipt)
     db.session.flush()
-
     receipt_line = GoodsReceiptLine(
         goods_receipt=receipt, purchase_order_line=order_line,
         line_number=1, batch_number="QROUTE-BATCH",
@@ -63,13 +58,12 @@ def seed_quarantine_user(*, permission=True):
     )
     db.session.add(receipt_line)
     db.session.flush()
-
     batch = InventoryBatch(
         medicine_id=medicine.id, goods_receipt_line_id=receipt_line.id,
         batch_number="QROUTE-BATCH", expiry_date=receipt_line.expiry_date,
         quantity_received=Decimal("8.000"), quantity_remaining=Decimal("8.000"),
         unit_cost=Decimal("2.0000"), selling_price=Decimal("4.0000"),
-        status="quarantined",
+        status=batch_status,
     )
     db.session.add(batch)
     db.session.commit()
@@ -111,6 +105,39 @@ def test_quarantine_screen_lists_batches_and_history(client, app):
     assert response.status_code == 200
     assert b"QROUTE-BATCH" in response.data
     assert b"Prior inspection record" in response.data
+
+
+def test_quarantine_route_moves_available_batch_into_quarantine(client, app):
+    with app.app_context():
+        user_id, batch_id = seed_quarantine_user(batch_status="available")
+    login(client)
+    response = client.post(f"/inventory/batches/{batch_id}/quarantine", data={
+        "reason": "Supplier quality alert",
+        "idempotency_key": "qroute-quarantine-1",
+    })
+    assert response.status_code == 302
+    with app.app_context():
+        batch = db.session.get(InventoryBatch, batch_id)
+        event = InventoryInspection.query.filter_by(
+            idempotency_key="qroute-quarantine-1"
+        ).one()
+        assert batch.status == "quarantined"
+        assert event.decision == "quarantined"
+        assert event.inspected_by_id == user_id
+
+
+def test_quarantine_route_rejects_recalled_batch(client, app):
+    with app.app_context():
+        _, batch_id = seed_quarantine_user(batch_status="recalled")
+    login(client)
+    response = client.post(f"/inventory/batches/{batch_id}/quarantine", data={
+        "reason": "Attempt to quarantine recalled batch",
+        "idempotency_key": "qroute-recalled-1",
+    })
+    assert response.status_code == 302
+    with app.app_context():
+        assert db.session.get(InventoryBatch, batch_id).status == "recalled"
+        assert InventoryInspection.query.filter_by(idempotency_key="qroute-recalled-1").count() == 0
 
 
 def test_quarantine_release_route_posts_inspection(client, app):
